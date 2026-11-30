@@ -1,55 +1,58 @@
 import type { ReactNode } from "react";
-import { Suspense } from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { getTrace, QueryError } from "@/lib/query";
-import type { Eval, Span, TraceDetail } from "@/lib/types";
-import { flattenTree } from "@/lib/tree";
+import { AppShell } from "@/components/shell";
+import { ErrorState, ScoreBadge, StatusBadge } from "@/components/states";
 import { formatCost, formatDuration, formatNumber, formatTime, prettyJSON } from "@/lib/format";
-import { ErrorState, SkeletonRows, StatusBadge } from "@/components/states";
+import { getTrace, QueryError, requireAuth } from "@/lib/query";
+import { flattenTree } from "@/lib/tree";
+import type { Eval, Span, TraceDetail } from "@/lib/types";
 
 type Props = PageProps<"/traces/[traceId]">;
 
-export default function TracePage({ params, searchParams }: Props): ReactNode {
-  return (
-    <main>
-      <p>
-        <Link href="/traces">&larr; All traces</Link>
-      </p>
-      <Suspense fallback={<SkeletonRows rows={6} cols={3} />}>
-        <TraceView params={params} searchParams={searchParams} />
-      </Suspense>
-    </main>
-  );
-}
+export default async function TracePage({ params, searchParams }: Props): Promise<ReactNode> {
+  const [auth, { traceId }, { span }] = await Promise.all([
+    requireAuth(),
+    params,
+    searchParams,
+  ]);
 
-async function TraceView({ params, searchParams }: Props): Promise<ReactNode> {
-  const [{ traceId }, { span }] = await Promise.all([params, searchParams]);
-
+  // Call notFound() before any Suspense boundary streams so HTTP status is a real 404.
   let data: TraceDetail;
   try {
     data = await getTrace(traceId);
   } catch (err) {
-    if (err instanceof QueryError && err.status === 404) notFound();
-    return <ErrorState error={err} />;
+    if (err instanceof QueryError && err.status === 404) {
+      notFound();
+    }
+    return (
+      <AppShell auth={auth} active="traces">
+        <p style={{ marginBottom: 16 }}>
+          <Link href="/traces">&larr; All traces</Link>
+        </p>
+        <ErrorState error={err} />
+      </AppShell>
+    );
   }
 
   const { trace, spans, evals } = data;
-  // The selected span lives in the URL (?span=<id>), so the page needs no client-side JS and a
-  // link to a specific span can be shared. Default: the first LLM call, else the root.
   const selected =
     spans.find((s) => s.spanId === span) ??
     spans.find((s) => s.kind === "GENERATION") ??
     spans[0];
 
   return (
-    <>
+    <AppShell auth={auth} active="traces">
+      <p style={{ marginBottom: 14 }}>
+        <Link href="/traces">&larr; All traces</Link>
+      </p>
+
       <div className="card trace-header">
         <h1>
           {trace.name || "Untitled trace"} <StatusBadge status={trace.status} />
         </h1>
         <div className="mono muted">{trace.traceId}</div>
-        <div className="stats">
+        <div className="stats num">
           <div>
             <span>Started</span>
             {formatTime(trace.startTime)}
@@ -73,7 +76,9 @@ async function TraceView({ params, searchParams }: Props): Promise<ReactNode> {
           {trace.sessionId && (
             <div>
               <span>Session</span>
-              {trace.sessionId}
+              <Link href={`/sessions/${encodeURIComponent(trace.sessionId)}`} className="mono">
+                {trace.sessionId}
+              </Link>
             </div>
           )}
           {trace.userId && (
@@ -109,12 +114,10 @@ async function TraceView({ params, searchParams }: Props): Promise<ReactNode> {
       )}
 
       <EvalSummary traceId={trace.traceId} spans={spans} evals={evals} />
-    </>
+    </AppShell>
   );
 }
 
-// One row per span, indented by depth in the parent/child tree. The bar's left edge is when the
-// span started relative to the trace, and its width is the span's share of the trace's duration.
 function Waterfall(props: {
   traceId: string;
   traceStart: string;
@@ -127,7 +130,10 @@ function Waterfall(props: {
   return (
     <div className="card waterfall">
       {flattenTree(props.spans).map(({ span, depth }) => {
-        const left = Math.min(Math.max(((new Date(span.startTime).getTime() - t0) / total) * 100, 0), 100);
+        const left = Math.min(
+          Math.max(((new Date(span.startTime).getTime() - t0) / total) * 100, 0),
+          100,
+        );
         const width = Math.max(Math.min((span.durationMs / total) * 100, 100 - left), 0.5);
         const barCls =
           span.status === "ERROR" ? "error" : span.kind === "GENERATION" ? "generation" : "";
@@ -168,7 +174,7 @@ function SpanPanel({ span, evals }: { span: Span; evals: Eval[] }): ReactNode {
           <dt>Started</dt>
           <dd>{formatTime(span.startTime)}</dd>
           <dt>Duration</dt>
-          <dd>{formatDuration(span.durationMs)}</dd>
+          <dd className="num">{formatDuration(span.durationMs)}</dd>
           {span.errorMessage && (
             <>
               <dt>Error</dt>
@@ -190,12 +196,13 @@ function SpanPanel({ span, evals }: { span: Span; evals: Eval[] }): ReactNode {
               <dt>Model</dt>
               <dd>{gen.model || "unknown"}</dd>
               <dt>Tokens</dt>
-              <dd>
-                {formatNumber(gen.usage.promptTokens)} prompt + {formatNumber(gen.usage.completionTokens)}{" "}
-                completion = {formatNumber(gen.usage.totalTokens)}
+              <dd className="num">
+                {formatNumber(gen.usage.promptTokens)} prompt +{" "}
+                {formatNumber(gen.usage.completionTokens)} completion ={" "}
+                {formatNumber(gen.usage.totalTokens)}
               </dd>
               <dt>Cost</dt>
-              <dd>{formatCost(gen.usage.costUsd)}</dd>
+              <dd className="num">{formatCost(gen.usage.costUsd)}</dd>
             </dl>
           </section>
           <section>
@@ -221,8 +228,12 @@ function SpanPanel({ span, evals }: { span: Span; evals: Eval[] }): ReactNode {
       )}
 
       <section>
-        <h2>Evals</h2>
-        {evals.length === 0 ? <p className="muted">No eval scores for this span yet.</p> : <EvalRows evals={evals} />}
+        <h2>Evaluator scores</h2>
+        {evals.length === 0 ? (
+          <p className="muted">No evaluator scores for this span yet.</p>
+        ) : (
+          <EvalRows evals={evals} />
+        )}
       </section>
     </div>
   );
@@ -231,15 +242,15 @@ function SpanPanel({ span, evals }: { span: Span; evals: Eval[] }): ReactNode {
 function EvalRows({ evals }: { evals: Eval[] }): ReactNode {
   return evals.map((e) => (
     <div className="eval-row" key={`${e.spanId}:${e.evaluator}`}>
-      <span>{e.evaluator}</span>
-      <span className="num">{e.score.toFixed(2)}</span>
-      <span>{e.label}</span>
+      <strong>{e.evaluator}</strong>
+      <div>
+        <ScoreBadge score={e.score} label={e.label} />
+      </div>
       <span className="muted">{e.reasoning}</span>
     </div>
   ));
 }
 
-// All eval scores on the trace, grouped by the span they scored ("" means the whole trace).
 function EvalSummary(props: { traceId: string; spans: Span[]; evals: Eval[] }): ReactNode {
   const names = new Map(props.spans.map((s) => [s.spanId, s.name]));
   const groups = new Map<string, Eval[]>();
@@ -248,9 +259,9 @@ function EvalSummary(props: { traceId: string; spans: Span[]; evals: Eval[] }): 
   }
   return (
     <div className="card evals">
-      <h2>Eval scores</h2>
+      <h2>All trace evaluations</h2>
       {groups.size === 0 ? (
-        <p className="muted">No eval scores yet. Evals arrive a few seconds after the trace.</p>
+        <p className="muted">No evaluation scores yet. Async scorers attach results within a few seconds.</p>
       ) : (
         [...groups].map(([spanId, list]) => (
           <div className="eval-group" key={spanId || "trace"}>

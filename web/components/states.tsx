@@ -7,6 +7,23 @@ export function StatusBadge({ status }: { status: Status }): ReactNode {
   return <span className={`badge ${cls}`}>{status}</span>;
 }
 
+// Every evaluator in Tracewell uses 0..1 where 1 is good and < 0.5 is a failure.
+export function ScoreBadge({
+  score,
+  label,
+}: {
+  score: number;
+  label?: string;
+}): ReactNode {
+  const cls = score >= 0.5 ? "ok" : "error";
+  return (
+    <span className={`badge ${cls} num`}>
+      {score.toFixed(2)}
+      {label ? ` (${label})` : ""}
+    </span>
+  );
+}
+
 export function ErrorState({ error }: { error: unknown }): ReactNode {
   const message =
     error instanceof QueryError
@@ -14,7 +31,7 @@ export function ErrorState({ error }: { error: unknown }): ReactNode {
       : "Something went wrong loading this page.";
   return (
     <div className="card state error" role="alert">
-      <h2>Couldn&apos;t load data from query-svc</h2>
+      <h2>Could not load data from query-svc</h2>
       <p>{message}</p>
     </div>
   );

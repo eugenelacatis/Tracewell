@@ -14,7 +14,7 @@ RUN npm run build
 FROM node:24-alpine
 WORKDIR /app
 ENV NODE_ENV=production PORT=3000 HOSTNAME=0.0.0.0
-# WEB_QUERY_URL and WEB_API_KEY are read at request time, so set them on the container, not here.
+# WEB_QUERY_URL is read at request time, so set it on the container rather than at build time.
 COPY --from=build --chown=node:node /app/.next/standalone ./
 COPY --from=build --chown=node:node /app/.next/static ./.next/static
 USER node
