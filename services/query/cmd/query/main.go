@@ -1,4 +1,4 @@
-// query-svc serves the read API the dashboard uses: GET /v1/traces and GET /v1/traces/{traceId}.
+// query-svc serves the read and tenancy API the dashboard uses.
 package main
 
 import (
@@ -12,9 +12,11 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/redis/go-redis/v9"
 
 	"github.com/eugenelacatis/tracewell/services/query/internal/api"
 	"github.com/eugenelacatis/tracewell/services/query/internal/auth"
+	"github.com/eugenelacatis/tracewell/services/query/internal/cache"
 	"github.com/eugenelacatis/tracewell/services/query/internal/store"
 )
 
@@ -37,6 +39,7 @@ func run(logger *slog.Logger) error {
 	addr := env("QUERY_HTTP_ADDR", ":8082")
 	chDSN := env("QUERY_CLICKHOUSE_DSN", "clickhouse://tracewell:tracewell@localhost:9000/tracewell")
 	pgDSN := env("QUERY_POSTGRES_DSN", "postgres://tracewell:tracewell@localhost:5432/tracewell?sslmode=disable")
+	redisAddr := env("QUERY_REDIS_ADDR", "localhost:6379")
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
@@ -53,9 +56,20 @@ func run(logger *slog.Logger) error {
 	}
 	defer pg.Close()
 
+	rdb := redis.NewClient(&redis.Options{
+		Addr:         redisAddr,
+		DialTimeout:  2 * time.Second,
+		ReadTimeout:  2 * time.Second,
+		WriteTimeout: 2 * time.Second,
+	})
+	defer rdb.Close()
+
 	srv := &api.Server{
-		Store: ch,
-		Keys:  auth.NewCache(auth.Postgres{Pool: pg}, 60*time.Second),
+		Store:    ch,
+		Meta:     store.Postgres{Pool: pg},
+		Keys:     auth.NewCache(auth.Postgres{Pool: pg}, 60*time.Second),
+		Sessions: &auth.RedisSessions{Client: rdb},
+		Cache:    cache.RedisStore{Client: rdb},
 		Ready: map[string]api.Pinger{
 			"clickhouse": ch.Ping,
 			"postgres":   pg.Ping,
@@ -76,8 +90,6 @@ func run(logger *slog.Logger) error {
 	case <-ctx.Done():
 	}
 
-	// SIGTERM: stop accepting connections, let in-flight requests finish, then close the DB pools
-	// (the deferred Close calls). query-svc has no producers to flush.
 	logger.Info("shutting down")
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
