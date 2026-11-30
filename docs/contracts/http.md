@@ -335,9 +335,49 @@ first.
 ### Cache
 
 query-svc caches project-scoped `GET` responses in Redis (key format in `README.md`). TTLs: 10s for
-trace lists, trace detail, sessions and metrics; no caching for `/v1/me`, alert rules or alert events,
-because those change from the dashboard and must show right away. Every cacheable response carries
-`X-Cache: HIT` or `X-Cache: MISS`. If Redis is down, query-svc serves from ClickHouse and logs it.
+trace lists, trace detail, sessions and metrics; no caching for `/v1/me`, alert rules, alert events
+or `/v1/integrity`, because those change from the dashboard or during a live replay and must show
+right away. Every cacheable response carries `X-Cache: HIT` or `X-Cache: MISS`. If Redis is down,
+query-svc serves from ClickHouse and logs it.
+
+## query-svc, round 3 additions
+
+### Integrity (`GET /v1/integrity`, project-scoped, uncached)
+
+Computes batch sequence completeness from `tracewell.ingest_batches FINAL WHERE project_id = ?`.
+Each SDK process numbers its batches starting at `1` (`batch_seq`), so `maxSeq - storedBatches`
+detects missing batches for that `sdk_instance_id`. Up to 20 missing sequence numbers are returned
+in `missingSeqs` per instance (`newest` instances first by `lastSeen`, max 100 instances).
+
+When `QUERY_PROMETHEUS_URL` is set, query-svc also queries Prometheus (2s timeout, fail open to
+`null` if unreachable) for `dlqMessages` (`sum(writer_dlq_total) + sum(evals_dlq_total)`) and
+`consumerLag` (`sum by (consumergroup) (kafka_consumergroup_lag)` for `writer`, `evals`, `alerter`).
+
+```json
+{
+  "summary": {
+    "sdkInstances": 2,
+    "expectedBatches": 140,
+    "storedBatches": 139,
+    "openGaps": 1,
+    "storedTraces": 1390,
+    "dlqMessages": 1
+  },
+  "instances": [{
+    "sdkInstanceId": "9f2c4e10a8b34c1d9e0f123456789abc",
+    "maxSeq": 70,
+    "storedBatches": 69,
+    "missingSeqs": [42],
+    "storedTraces": 690,
+    "lastSeen": "2026-12-04T19:12:04Z"
+  }],
+  "consumerLag": {
+    "writer": 0,
+    "evals": 0,
+    "alerter": 0
+  }
+}
+```
 
 ## Every service (Go and Python)
 

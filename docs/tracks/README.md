@@ -20,8 +20,8 @@ build this round, which contracts it depends on, and how we'll check that it wor
 Replace `X` with your track letter and `N` with the round number:
 
 ```
-I own Track X of Tracewell. Read CLAUDE.md, docs/PLAN.md, everything in docs/contracts/,
-and docs/tracks/X.md. Then do Round N of my brief.
+I own Track X of Tracewell. Read CLAUDE.md (or AGENTS.md), docs/PLAN.md, everything in
+docs/contracts/, and docs/tracks/X.md. Then do Round N of my brief.
 Rules: only touch my track's folders. If something I need is missing from a contract or
 owned by another track, stop and tell me instead of working around it. Explain what you
 build in plain terms, since I'm new to parts of this stack. Commit in small conventional

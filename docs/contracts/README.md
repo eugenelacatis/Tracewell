@@ -57,10 +57,10 @@ Every service reads config only from env vars. Values below are the in-compose d
 |---|---|---|---|
 | ingest-svc | `services/ingest` | 8081 HTTP, 9091 gRPC | `INGEST_HTTP_ADDR=:8081`, `INGEST_GRPC_ADDR=:9091`, `INGEST_KAFKA_BROKERS=kafka:29092`, `INGEST_POSTGRES_DSN`, `INGEST_REDIS_ADDR=redis:6379`, `INGEST_RATE_LIMIT_RPS=200` |
 | writer-svc | `services/writer` | 8084 health/metrics | `WRITER_HTTP_ADDR=:8084`, `WRITER_KAFKA_BROKERS=kafka:29092`, `WRITER_CLICKHOUSE_DSN` |
-| query-svc | `services/query` | 8082 | `QUERY_HTTP_ADDR=:8082`, `QUERY_CLICKHOUSE_DSN`, `QUERY_POSTGRES_DSN`, `QUERY_REDIS_ADDR=redis:6379` |
-| alerter | `services/alerter` | 8083 | `ALERTER_HTTP_ADDR=:8083`, `ALERTER_KAFKA_BROKERS=kafka:29092`, `ALERTER_POSTGRES_DSN` |
+| query-svc | `services/query` | 8082 | `QUERY_HTTP_ADDR=:8082`, `QUERY_CLICKHOUSE_DSN`, `QUERY_POSTGRES_DSN`, `QUERY_REDIS_ADDR=redis:6379`, `QUERY_PROMETHEUS_URL` (round 3, optional; empty skips lag/DLQ lookup) |
+| alerter | `services/alerter` | 8083 | `ALERTER_HTTP_ADDR=:8083`, `ALERTER_KAFKA_BROKERS=kafka:29092`, `ALERTER_POSTGRES_DSN`, `ALERTER_WEB_URL=http://localhost:3000` (round 3, base URL for Slack trace links) |
 | eval-workers | `workers/evals` | 8085 health/metrics | `EVALS_HTTP_ADDR=:8085`, `EVALS_KAFKA_BROKERS=kafka:29092`, `EVALS_ANTHROPIC_API_KEY` (empty = judge off), `EVALS_JUDGE_MODEL=claude-haiku-5-5`, `EVALS_JUDGE_SAMPLE_RATE=1.0` |
-| web | `web` | 3000 | `WEB_QUERY_URL=http://gateway:8080` (round 1's `WEB_API_KEY` goes away: the dashboard uses the logged-in user's session) |
+| web | `web` | 3000 | `WEB_QUERY_URL=http://gateway:8080` (round 1's `WEB_API_KEY` goes away: the dashboard uses the logged-in user's session). Exposed on `NodePort 30030` (`localhost:3000`) on `kind` and via an AWS NLB `LoadBalancer` on EKS (round 3) |
 | gateway (Envoy) | `gateway` | 8080 HTTP + gRPC, 9901 admin | none; config file `gateway/envoy.yaml` |
 | Python SDK | `sdk/python` | none | `TRACEWELL_HOST=http://localhost:8080`, `TRACEWELL_API_KEY` |
 | TS SDK | `sdk/ts` | none | same two as the Python SDK |

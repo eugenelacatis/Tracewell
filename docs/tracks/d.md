@@ -64,7 +64,37 @@ Branch: `d/round-2`
 - A repeated `/v1/metrics` call shows `X-Cache: HIT`.
 - `docs/services/query.md`, `docs/services/web.md` and a new `docs/services/gateway.md` are written.
 
-### Deferred
-Integrity (completeness) page (round 4). Gateway-level auth (not planned).
+Eugene is PM as well as owner of this track: merge `d/round-2` and run the full Round 2 integration
+check on `main` before any track starts Round 3 code.
 
-Eugene is PM as well as owner of this track, so set time aside for integration and the round 3 briefs.
+## Round 3 (final): completeness API and `/integrity` page, EKS integration, demo & deliverables
+
+Branch: `d/round-3` (starts after the Round 2 integration check passes on `main`)
+
+### Build
+
+1. **Completeness endpoint** (`services/query`)
+   - Implement `GET /v1/integrity` per `docs/contracts/http.md` (Round 3 additions), scanning
+     `tracewell.ingest_batches FINAL` per `sdk_instance_id` for `maxSeq`, `storedBatches`, and up to 20
+     `missingSeqs`, plus optional Prometheus queries (`QUERY_PROMETHEUS_URL`, 2s timeout, fail open)
+     for `dlqMessages` and `consumerLag`.
+   - Never cache `/v1/integrity` in Redis so live chaos and DLQ replay updates appear on refresh.
+   - Unit and ClickHouse integration tests covering contiguous sequences (`openGaps = 0`), interior
+     gaps (`[3]`), duplicate batch inserts collapsed by `FINAL`, and Prometheus down (`null` fields).
+
+2. **Completeness page** (`web/app/integrity/page.tsx`)
+   - Summary stat strip: active SDK instances, expected vs. stored batches, open sequence gaps, stored
+     traces, DLQ count, and consumer lag per group (`writer`, `evals`, `alerter`).
+   - Per-instance table showing `sdkInstanceId`, `maxSeq`, `storedBatches`, missing sequence badges
+     (green `contiguous` when empty, red missing sequence numbers when a gap is open), `storedTraces`,
+     and `lastSeen`.
+
+3. **Final integration, backup video, report, and deck** (`docs/REPORT.md`, `docs/DEMO_RUNBOOK.md`)
+   - Coordinate the 6-beat EKS demo rehearsal (`docs/PLAN.md`), record the backup demo video on
+     Saturday Dec 5, and assemble the final report and presentation deck for Monday Dec 7.
+
+### Done when
+- `go test ./...` passes in `services/query`, and `npm run lint && npm run build` passes in `web`.
+- During Track A's `dlq-replay inject-demo-gap` -> `dlq-replay replay` flow, `/integrity` shows the open
+  gap and DLQ count, then updates to `0` open gaps after replay.
+- All 6 beats of the final demo pass on AWS EKS and are captured in the backup video.

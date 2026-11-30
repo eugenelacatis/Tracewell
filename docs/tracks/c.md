@@ -59,6 +59,39 @@ semantics), `docs/contracts/postgres_round2.sql` (`deleted_at`), `proto/trace.pr
   split), and the eval count doesn't change.
 - `docs/services/evals.md` and `docs/services/alerter.md` are updated.
 
-### Deferred
-Scaling eval workers by partition under load, plus HPA (round 3). Persisting alerter window state
-across restarts (round 3).
+Status: Round 2 merged in PR #13.
+
+## Round 3 (final): pre-baked evals image, EKS Slack URL, slides and report
+
+Branch: `c/round-3` (starts after the Round 2 integration check passes on `main`)
+
+### Build
+
+1. **Pre-bake Detoxify weights in Docker** (`workers/evals/Dockerfile`)
+   - Currently `ToxicityEvaluator` calls `Detoxify('original')` on startup without cached weights in
+     the image, so every new pod downloads ~420 MB over the network before scoring its first span. That
+     stalls HPA scale-out on Kubernetes.
+   - Set `ENV HF_HOME=/app/.cache/huggingface TORCH_HOME=/app/.cache/torch` in
+     `workers/evals/Dockerfile` and run
+     `uv run --no-dev python -c "from detoxify import Detoxify; Detoxify('original')"` during
+     `docker build` so pods start offline in under 2s.
+
+2. **Configurable dashboard base URL in Slack alerts** (`services/alerter`)
+   - Read `ALERTER_WEB_URL` (default `http://localhost:3000`, trailing `/` stripped) when building the
+     `/traces?from=...&to=...` link in Slack payloads, so alerts fired on AWS EKS open the EKS dashboard
+     instead of `localhost`.
+   - Unit test: custom `ALERTER_WEB_URL` appears in the dispatched Slack text.
+
+3. **Partition rebalance check, report section, and slide deck draft** (`docs/services/`, `docs/REPORT.md`)
+   - Verify 2 to 6 `evals` replicas split the 6 `traces.raw` partitions cleanly under Track B's
+     12-tenant load without duplicate `evals` rows under `FINAL`.
+   - Write the stream processing, consumer group, and evaluator design section of `docs/REPORT.md` and
+     the initial presentation slide outline for the Monday Dec 7 talk.
+
+### Done when
+- `docker build -f workers/evals/Dockerfile -t tracewell/evals .` bakes the model cache, and a container
+  started with `--network none` initializes `ToxicityEvaluator` without downloading weights.
+- `go test ./...` passes in `services/alerter` and `uv run ruff check && uv run pytest` passes in
+  `workers/evals`.
+- `docs/services/alerter.md` and `docs/services/evals.md` document `ALERTER_WEB_URL` and the pre-baked
+  image cache.
