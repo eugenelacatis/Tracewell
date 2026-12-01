@@ -99,5 +99,5 @@ Dates: PR open Thu Dec 3, merged by the Fri Dec 4 code freeze, EKS rehearsal Sat
 ### Done when
 - `go test ./...` passes in `services/query`, and `npm run lint && npm run build` passes in `web`.
 - During Track A's `dlq-replay inject-demo-gap` -> `dlq-replay replay` flow, `/integrity` shows the open
-  gap and DLQ count, then updates to `0` open gaps after replay.
+  gap and DLQ count, then updates to `0` open gaps and `0` DLQ messages after replay.
 - All 6 beats of the final demo pass on AWS EKS and are captured in the backup video.

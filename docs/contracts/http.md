@@ -350,8 +350,14 @@ detects missing batches for that `sdk_instance_id`. Up to 20 missing sequence nu
 in `missingSeqs` per instance (`newest` instances first by `lastSeen`, max 100 instances).
 
 When `QUERY_PROMETHEUS_URL` is set, query-svc also queries Prometheus (2s timeout, fail open to
-`null` if unreachable) for `dlqMessages` (`sum(writer_dlq_total) + sum(evals_dlq_total)`) and
-`consumerLag` (`sum by (consumergroup) (kafka_consumergroup_lag)` for `writer`, `evals`, `alerter`).
+`null` if unreachable) for `dlqMessages` and `consumerLag`, both from the Kafka exporter:
+
+- `dlqMessages` is the number of `traces.dlq` messages not replayed yet:
+  `sum(kafka_topic_partition_current_offset{topic="traces.dlq"}) - (sum(kafka_consumergroup_current_offset{consumergroup="dlq-replayer",topic="traces.dlq"}) or vector(0))`.
+  It goes up when `dlq-replay inject-demo-gap` writes to the topic directly, and back to `0` once
+  `dlq-replay replay` commits. The `writer_dlq_total` and `evals_dlq_total` counters miss injected
+  messages and never go down, so they don't work here.
+- `consumerLag` is `sum by (consumergroup) (kafka_consumergroup_lag)` for `writer`, `evals`, `alerter`.
 
 ```json
 {
