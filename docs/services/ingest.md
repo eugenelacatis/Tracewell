@@ -90,17 +90,11 @@ The defaults target compose from the host. Inside compose, use `kafka:29092`, `r
 
 ## Run locally
 
-Needs the Postgres seed (`api_keys`) and the `traces.raw` topic. Track B's migrations and
-`kafka-init` create them. Before those land, apply them by hand once:
+`docker compose up -d` applies the Postgres seed with the dev key `tw_dev_localkey` (`migrate`) and
+creates the topics (`kafka-init`):
 
 ```
 docker compose up -d
-docker compose exec -T postgres psql -U tracewell -d tracewell < docs/contracts/postgres.sql
-for t in traces.raw evals.results traces.dlq; do
-  docker compose exec -T kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 \
-    --create --if-not-exists --topic $t --partitions 6 --replication-factor 1
-done
-
 cd services/ingest && go run ./cmd/ingest
 curl -X POST localhost:8081/v1/ingest -H 'Authorization: Bearer tw_dev_localkey' \
   -H 'Content-Type: application/json' -d '{"idempotencyKey":"manual:1","traces":[]}'
@@ -140,3 +134,8 @@ accepted and 15 rate-limited, over both HTTP (`429`, `Retry-After: 1`) and gRPC 
 Burst (integration step 9): `examples/burst.py --count 500` fires 500 requests at once from 500 SDK
 instances. At the default 200/s it got 400 `429`s, every SDK retried after `Retry-After`, and all 500
 traces were in `tracewell.traces` after 2.5s.
+
+Through Envoy on `:8080` (2026-12-01): `chatbot.py`, `chatbot.ts`, `chatbot.ts --grpc` and
+`burst.py --count 500` all stored every trace. When Envoy's own limit (1000 req/s across the gateway)
+rejects a request, HTTP clients get `429` without `Retry-After` and gRPC clients get `UNAVAILABLE`;
+both SDKs retry these, and all 15 example traces landed while a flood kept the limit tripped.

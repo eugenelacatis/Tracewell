@@ -112,6 +112,6 @@ Without the gateway, set `TRACEWELL_HOST=http://localhost:8081` (HTTP) or `http:
 (gRPC). With `ANTHROPIC_API_KEY` set and no `--fake`, it calls Claude (`claude-opus-5-5`, with
 server-side refusal fallback) through `@anthropic-ai/sdk`.
 
-Verified against compose (ingest and writer on the host, no gateway yet): 5 traces over HTTP and 5
-over gRPC landed in `tracewell.traces` with the printed costs; `--error` stored `ERROR` traces;
+Verified against compose: 5 traces over HTTP and 5 over gRPC landed in `tracewell.traces` with the
+printed costs, both directly and through the gateway. Directly, `--error` stored `ERROR` traces and
 `tw_demo_otherkey` traces landed under `proj_demo`.
