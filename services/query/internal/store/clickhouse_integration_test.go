@@ -151,4 +151,29 @@ func TestClickHouseReadPath(t *testing.T) {
 	if _, err := ch.GetTrace(ctx, "proj_other", traces[0].id); err != ErrNotFound {
 		t.Fatalf("other project should get ErrNotFound, got %v", err)
 	}
+
+	sessions, err := ch.ListSessions(ctx, SessionListParams{ProjectID: pid, Limit: 10})
+	if err != nil || len(sessions) != 1 || sessions[0].TraceCount != 3 {
+		t.Fatalf("sessions wrong: %+v, %v", sessions, err)
+	}
+	sDetail, err := ch.GetSession(ctx, pid, "s")
+	if err != nil || len(sDetail.Traces) != 3 || sDetail.Traces[0].TraceID != traces[0].id {
+		t.Fatalf("session detail wrong: %+v, %v", sDetail, err)
+	}
+
+	mResp, err := ch.GetMetrics(ctx, MetricsParams{
+		ProjectID: pid,
+		From:      base.Truncate(time.Minute),
+		To:        base.Truncate(time.Minute).Add(2 * time.Minute),
+		Bucket:    "1m",
+		Model:     "gpt-4o-mini",
+	})
+	if err != nil || len(mResp.Points) != 2 || mResp.Points[0].TraceCount != 1 || len(mResp.Models) != 1 {
+		t.Fatalf("metrics with GLOBAL IN model filter wrong: %+v, %v", mResp, err)
+	}
+
+	evSum, err := ch.GetEvalsSummary(ctx, EvalsSummaryParams{ProjectID: pid})
+	if err != nil || len(evSum) != 1 || evSum[0].Count != 1 {
+		t.Fatalf("evals summary wrong: %+v, %v", evSum, err)
+	}
 }

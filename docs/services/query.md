@@ -1,43 +1,39 @@
 # query-svc
 
-Track D. The read API for the dashboard. It reads traces, spans and evals from ClickHouse and
-resolves API keys against Postgres. Endpoints and response shapes are in `docs/contracts/http.md`.
+Track D. Read, authentication, and multi-tenant management API for the dashboard and SDK clients. Request and response shapes live in `docs/contracts/http.md`.
 
-## Endpoints
+## Endpoints (port 8082, or through Envoy on 8080)
 
-| Path | Notes |
-|---|---|
-| `GET /v1/traces` | `limit` (default 50, clamped to 1..200), `cursor`, `from`, `to`. Newest first. |
-| `GET /v1/traces/{traceId}` | Trace, spans ordered by `startTime`, evals ordered by span then evaluator. `404 not_found` if the trace isn't in the key's project. |
-| `GET /healthz` | `200 ok` while the process is up. |
-| `GET /readyz` | `200` when ClickHouse and Postgres both answer within 2s, else `503`. |
-| `GET /metrics` | Prometheus. `query_http_request_duration_seconds{route,status}` plus Go runtime metrics. |
+| Path | Auth | Cached (10s) | Notes |
+|---|---|---|---|
+| `POST /v1/auth/login` | public | no | Email + password (`bcrypt`), rate-limited at 10 attempts/min per email (`429 rate_limited`). Issues a 7-day `tws_...` session in Redis. |
+| `POST /v1/auth/logout` | `tws_` session | no | Deletes the Redis session (`204`). |
+| `GET /v1/me` | `tws_` session | no | Current user, org memberships, and accessible projects. |
+| `POST /v1/projects` | `tws_` session | no | Creates `proj_<8 alnum>` inside an org (`owner` role required, `403` for `member`, `404` outside org). |
+| `POST /v1/projects/{projectId}/api-keys` | `tws_` session | no | Mints `tw_...` key, stores only its SHA-256 hash, returns plaintext once (`201`). |
+| `GET /v1/projects/{projectId}/api-keys` | `tws_` session | no | Lists key metadata (`keyPrefix`, timestamps) without plaintext keys. |
+| `DELETE /v1/projects/{projectId}/api-keys/{id}` | `tws_` session | no | Sets `revoked_at` and evicts the hash from the local 60s cache (`204`). |
+| `GET /v1/traces` | project-scoped | yes | `limit` (1..200, default 50), `cursor`, `from`, `to`. Newest first. |
+| `GET /v1/traces/{traceId}` | project-scoped | yes | Trace, spans ordered by `startTime`, evals ordered by span and evaluator (`404` if outside project). |
+| `GET /v1/sessions` | project-scoped | yes | Non-empty `session_id` rollups ordered by `(lastSeen, sessionId)` DESC. |
+| `GET /v1/sessions/{sessionId}` | project-scoped | yes | Session rollup plus up to 500 traces ordered oldest first (`404` if empty). |
+| `GET /v1/metrics` | project-scoped | yes | `from`, `to` (default last 1h), `bucket` (`1m`, `5m`, `1h`), optional `model` filter (`GLOBAL IN` on `spans`), zero-filled up to 500 buckets. |
+| `GET /v1/evals/summary` | project-scoped | yes | Per-evaluator `count`, `avgScore`, and `failCount` (`score < 0.5`). |
+| `GET /v1/alert-rules` | project-scoped | no | Active and paused rules (`deleted_at IS NULL`). |
+| `POST /v1/alert-rules` | project-scoped | no | Validates metric, threshold, window (10..3600s), cooldown (`>= window`), and `https://` target. |
+| `GET /v1/alert-rules/{id}` | project-scoped | no | Single rule (`404` if soft-deleted or in another project). |
+| `PATCH /v1/alert-rules/{id}` | project-scoped | no | Partial update re-validated against the merged rule. |
+| `DELETE /v1/alert-rules/{id}` | project-scoped | no | Soft-deletes (`deleted_at = now(), enabled = false`) so historical `alert_events` keep rule metadata. |
+| `GET /v1/alert-events` | project-scoped | no | Fired alert audit rows ordered by `(firedAt, id)` DESC, optional `ruleId`. |
+| `GET /healthz`, `/readyz`, `/metrics` | none | no | Liveness, ClickHouse + Postgres readiness, and Prometheus metrics. |
 
-Behavior the contract leaves open:
+## How auth, caching, and distributed SQL work
 
-- `from` is inclusive and `to` is exclusive (`from <= startTime < to`).
-- A bad `limit` (not an integer), `cursor` or `from`/`to` returns `400 invalid_argument`. A `limit` out
-  of range is clamped, not rejected.
-- If Postgres is down during a key lookup, the response is `503 unavailable`. A ClickHouse failure is
-  `500 internal`.
-- A valid key is cached in memory for 60s, so a revoked key keeps working for up to a minute. Unknown
-  keys are not cached.
+One project middleware resolves both token kinds. A `tw_...` API key resolves `project_id` from Postgres `api_keys` (cached in memory for 60s) and ignores `X-Tracewell-Project`. A `tws_...` session resolves `user_id` from Redis (`sess:<sha256>`), requires `X-Tracewell-Project` (`400` when missing), and checks org `memberships` in Postgres (`404` when unauthorized so callers cannot probe project IDs).
 
-## How it works
+Cacheable `200` GET responses live in Redis for 10s under `qc:<project_id>:<path>:<sha256(sorted query)>`. Every cacheable route sets `X-Cache: HIT` or `X-Cache: MISS` and increments `query_cache_requests_total{result}`. When Redis is unreachable, `query-svc` logs a warning and serves from ClickHouse with `X-Cache: MISS`.
 
-Auth: the middleware takes the `Bearer` key, hashes it with sha256, and looks the hash up in
-`api_keys`. The `project_id` on that row scopes every query. Nothing in the request can choose the
-project.
-
-Paging: the cursor is base64url JSON `{"t": <startTime>, "id": <traceId>}` of the last row on the
-page. The next page asks for rows strictly older than that pair, which is keyset pagination: new
-traces landing at the top don't shift the pages the way an `OFFSET` would. The service fetches
-`limit + 1` rows, and the extra row tells it whether to return a `nextCursor`.
-
-ClickHouse: every read uses `FINAL`, so rows that Kafka redelivered and the writer inserted twice
-show up once. All values are bound parameters. Times are bound as microsecond integers through
-`fromUnixTimestamp64Micro(?)`, because clickhouse-go rounds a `time.Time` bound to `?` down to whole
-seconds and that broke paging inside a single second.
+Every ClickHouse query reads `FINAL` with bound parameters and microsecond integer timestamps (`fromUnixTimestamp64Micro(?)`). When `GET /v1/metrics` filters by `model`, the inner `tracewell.spans FINAL` check uses `GLOBAL IN` so the query works on both single-node compose and the 2x2 `Distributed` ClickHouse cluster.
 
 ## Env vars
 
@@ -46,46 +42,21 @@ seconds and that broke paging inside a single second.
 | `QUERY_HTTP_ADDR` | `:8082` |
 | `QUERY_CLICKHOUSE_DSN` | `clickhouse://tracewell:tracewell@localhost:9000/tracewell` |
 | `QUERY_POSTGRES_DSN` | `postgres://tracewell:tracewell@localhost:5432/tracewell?sslmode=disable` |
-
-The defaults point at the compose ports on localhost. Inside compose, set the DSNs from
-`docs/contracts/README.md` (host `clickhouse` / `postgres`).
+| `QUERY_REDIS_ADDR` | `localhost:6379` |
 
 ## Run locally
 
-```
-docker compose up -d clickhouse postgres
+```bash
+docker compose up -d clickhouse postgres migrate redis
 cd services/query && go run ./cmd/query
-curl -H 'Authorization: Bearer tw_dev_localkey' localhost:8082/v1/traces
+curl -i -H 'Authorization: Bearer tw_dev_localkey' localhost:8082/v1/metrics
 ```
-
-Until the writer is running, load demo rows for `proj_dev` from the repo root:
-
-```
-docker compose exec -T clickhouse clickhouse-client -u tracewell --password tracewell \
-  --multiquery < services/query/testdata/dev_seed.sql
-```
-
-This needs the ClickHouse tables and the Postgres `api_keys` seed to exist. Track B's migrations
-create them. Before those land, you can apply `docs/contracts/clickhouse.sql` and
-`docs/contracts/postgres.sql` to your local containers by hand.
-
-Docker, from the repo root:
-
-```
-docker build -f services/query/Dockerfile -t tracewell/query .
-```
-
-The runtime image is Alpine, so a compose healthcheck can run `wget -qO- localhost:8082/readyz`.
 
 ## Test
 
-```
+```bash
 cd services/query
-go test ./...                                  # unit tests, no dependencies
-go test -tags integration ./internal/store/    # needs compose ClickHouse; skips if it's down
+go vet ./...
+go test -v ./...                                # unit tests (auth, tenancy, cache, metrics, alert CRUD)
+go test -tags integration ./internal/store/     # real ClickHouse SQL including GLOBAL IN model filter
 ```
-
-The unit tests cover cursor round trips, limit clamping, enum and `generation: null` mapping, the
-API key hash and cache TTL, 401 and 404 responses, and project scoping. The integration test applies
-`docs/contracts/clickhouse.sql`, inserts every row twice under a fresh `project_id`, and checks paging
-order, the sub-second cursor, the `from` filter, `FINAL` dedupe and the detail query.

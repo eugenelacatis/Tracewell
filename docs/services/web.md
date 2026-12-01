@@ -1,74 +1,45 @@
 # web (dashboard)
 
-Track D. Next.js 16 App Router, TypeScript strict. It shows traces that query-svc returns.
+Track D. Next.js 16 App Router (`output: "standalone"`), TypeScript strict. All requests to `query-svc` run on the server through Envoy (`WEB_QUERY_URL`).
 
-## Pages
+## Pages and routes
 
-| Route | What it shows |
+| Route | What it serves |
 |---|---|
-| `/` | Redirects to `/traces`. |
-| `/traces` | Table of name, start time, duration, status, span count, tokens and cost, newest first, 50 per page. |
-| `/traces/[traceId]` | Trace header, span waterfall, detail panel for the selected span, and all eval scores grouped by span. |
+| `GET /healthz` | Plaintext `200 ok` liveness probe for compose and Kubernetes. |
+| `/login` | Email + password sign-in (`dev@tracewell.local` / `tracewell` locally). Sets an `httpOnly` `tw_session` cookie. |
+| `/` | Overview: time-range selector (`15m`, `1h`, `6h`, `24h`), model filter, KPI totals, 4 SVG charts (trace volume, error rate, p95/p50 latency, spend), and evaluator score cards. |
+| `/traces` | Paginated trace table (`?c=` cursor stack) with optional `?from=` and `?to=` window filtering for Slack alert deep-links. |
+| `/traces/[traceId]` | Span waterfall, generation prompt/completion/params/tokens/cost, and all 5 evaluator scores (`latency`, `empty_completion`, `llm_judge`, `toxicity`, `pii`) colored with one rule (`>= 0.5` pass, `< 0.5` fail). |
+| `/sessions` | Multi-turn conversations grouped by SDK `sessionId`. |
+| `/sessions/[sessionId]` | Session summary strip and oldest-first turn timeline linking each turn to its trace. |
+| `/alerts` | Alert rule create, edit, enable/disable, and soft-delete controls, plus fired `alert_events` history. |
+| `/settings/api-keys` | Mint API keys (plaintext shown once with copy button), revoke keys, and create projects when the user is an org `owner`. |
 
-Waterfall: spans are indented by their depth in the `parentSpanId` tree. Each bar starts at the
-span's offset from the trace start, and its width is the span's share of the trace duration. LLM
-spans are purple and failed spans are red. A span whose parent is missing shows as a root.
+## Session, tenancy, and HTTP status handling
 
-The selected span is in the URL (`?span=<spanId>`), so the detail panel is plain server-rendered
-HTML with no client JavaScript, and you can share a link to one span. With no `?span`, the panel
-shows the first GENERATION span.
+Session tokens sit in `tw_session` (`httpOnly`, `sameSite: "lax"`) and the active project sits in `tw_project`. Client JavaScript never sees `tws_...` tokens; Server Components and Server Actions (`lib/query.ts`, `app/actions.ts`, guarded by `server-only`) attach `Authorization: Bearer <tws_...>` and `X-Tracewell-Project` on server-to-gateway requests.
 
-Paging: query-svc only gives a cursor for the next page, so `/traces?c=` keeps every cursor visited
-so far, joined with `.`. Next appends one and Previous drops the last.
-
-States: each page streams its data inside a `<Suspense>` boundary, and the skeleton rows are the
-fallback while it loads. An empty project shows the SDK command to send a first trace. If query-svc
-is unreachable or returns an error, the page shows the message and status code. An unknown trace ID
-renders the not-found page.
-
-## API key handling
-
-All calls to query-svc happen in server components (`lib/query.ts`). `WEB_API_KEY` has no
-`NEXT_PUBLIC_` prefix, so Next never puts it in browser bundles, and `lib/query.ts` imports
-`server-only`, so the build fails if a client component ever imports it.
+`/traces/[traceId]` and `/sessions/[sessionId]` await their primary fetch before any `<Suspense>` boundary streams, so calling `notFound()` on an unknown or cross-tenant ID returns a real HTTP `404` status code.
 
 ## Env vars
 
 | Var | Default |
 |---|---|
-| `WEB_QUERY_URL` | `http://localhost:8082` |
-| `WEB_API_KEY` | none; every page shows a config error until it's set |
-
-Both are read per request, so set them on the container at runtime. They are not baked in at build
-time.
+| `WEB_QUERY_URL` | `http://localhost:8080` (`http://gateway:8080` inside compose and Kubernetes) |
+| `WEB_COOKIE_SECURE` | `false` (`true` only when serving the dashboard behind HTTPS) |
 
 ## Run locally
 
-Start query-svc first (see `docs/services/query.md`), then:
-
-```
+```bash
 cd web
-npm install
-WEB_API_KEY=tw_dev_localkey npm run dev      # http://localhost:3000/traces
+npm ci
+WEB_QUERY_URL=http://localhost:8080 npm run dev
 ```
 
-Docker, from the repo root:
+## Test and build
 
-```
-docker build -f web/Dockerfile -t tracewell/web .
-docker run -p 3000:3000 -e WEB_QUERY_URL=http://host.docker.internal:8082 -e WEB_API_KEY=tw_dev_localkey tracewell/web
-```
-
-The image uses Next's `standalone` output (a `server.js` plus only the packages it needs). The
-Dockerfile copies source files one by one, so a local `node_modules/` or `.next/` never ends up in
-the image.
-
-## Test
-
-```
+```bash
 cd web
 npm run lint && npm run build
 ```
-
-There are no unit tests yet. The integration run (`docs/INTEGRATION.md` step 7) checks the pages
-end to end.

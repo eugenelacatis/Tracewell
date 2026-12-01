@@ -1,4 +1,4 @@
-// Package auth turns an API key into a project_id, following docs/contracts/http.md.
+// Package auth turns API keys and dashboard sessions into verified identities.
 package auth
 
 import (
@@ -21,7 +21,7 @@ type Lookup interface {
 	ProjectForHash(ctx context.Context, keyHash string) (string, error)
 }
 
-// HashKey is the lowercase hex sha256 of the key, which is what api_keys.key_hash stores.
+// HashKey is the lowercase hex sha256 of the key or session token.
 func HashKey(key string) string {
 	sum := sha256.Sum256([]byte(key))
 	return hex.EncodeToString(sum[:])
@@ -33,7 +33,7 @@ type entry struct {
 }
 
 // Cache remembers valid keys for ttl so most requests skip Postgres. A revoked key keeps working
-// for up to ttl after revocation. Unknown keys are not cached.
+// for up to ttl after revocation unless EvictHash removes it immediately. Unknown keys are not cached.
 type Cache struct {
 	lookup Lookup
 	ttl    time.Duration
@@ -64,6 +64,13 @@ func (c *Cache) ProjectID(ctx context.Context, key string) (string, error) {
 	c.entries[h] = entry{projectID: pid, expires: c.now().Add(c.ttl)}
 	c.mu.Unlock()
 	return pid, nil
+}
+
+// EvictHash drops a revoked key hash from the local cache immediately.
+func (c *Cache) EvictHash(keyHash string) {
+	c.mu.Lock()
+	delete(c.entries, keyHash)
+	c.mu.Unlock()
 }
 
 // Postgres looks keys up in the api_keys table.

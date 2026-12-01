@@ -1,7 +1,9 @@
 // Response shapes from query-svc, as pinned in docs/contracts/http.md.
 
 export type Status = "OK" | "ERROR" | "UNSPECIFIED";
-export type SpanKind = "SPAN" | "GENERATION" | "UNSPECIFIED";
+export type SpanKind = "SPAN" | "GENERATION" | "RETRIEVAL" | "TOOL" | "CHAIN" | "UNSPECIFIED";
+export type AlertMetric = "error_rate" | "cost_usd" | "p95_latency_ms";
+export type AlertChannel = "log" | "webhook" | "slack";
 
 export interface Trace {
   traceId: string;
@@ -66,4 +68,134 @@ export interface TraceDetail {
   trace: Trace;
   spans: Span[];
   evals: Eval[];
+}
+
+export interface User {
+  id: string;
+  email: string;
+  name: string;
+}
+
+export interface LoginResponse {
+  token: string;
+  expiresAt: string;
+  user: User;
+}
+
+export interface ProjectSummary {
+  id: string;
+  name: string;
+}
+
+export interface OrgSummary {
+  id: string;
+  name: string;
+  role: "owner" | "member";
+  projects: ProjectSummary[];
+}
+
+export interface MeResponse {
+  user: User;
+  orgs: OrgSummary[];
+}
+
+export interface SessionItem {
+  sessionId: string;
+  userId: string;
+  traceCount: number;
+  errorCount: number;
+  firstSeen: string;
+  lastSeen: string;
+  totalTokens: number;
+  costUsd: number;
+}
+
+export interface SessionList {
+  sessions: SessionItem[];
+  nextCursor: string | null;
+}
+
+export interface SessionDetail {
+  session: SessionItem;
+  traces: Trace[];
+}
+
+export interface MetricPoint {
+  t: string;
+  traceCount: number;
+  errorCount: number;
+  p50LatencyMs: number;
+  p95LatencyMs: number;
+  totalTokens: number;
+  costUsd: number;
+}
+
+export interface MetricsResponse {
+  bucket: "1m" | "5m" | "1h";
+  points: MetricPoint[];
+  models: string[];
+}
+
+export interface EvaluatorSummary {
+  evaluator: string;
+  count: number;
+  avgScore: number;
+  failCount: number;
+}
+
+export interface EvalsSummaryResponse {
+  evaluators: EvaluatorSummary[];
+}
+
+export interface AlertRule {
+  id: string;
+  name: string;
+  metric: AlertMetric;
+  threshold: number;
+  windowSeconds: number;
+  cooldownSeconds: number;
+  channel: AlertChannel;
+  target: string;
+  enabled: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AlertRuleList {
+  alertRules: AlertRule[];
+}
+
+export interface AlertEvent {
+  id: string;
+  ruleId: string;
+  ruleName: string;
+  metric: AlertMetric;
+  value: number;
+  threshold: number;
+  message: string;
+  firedAt: string;
+}
+
+export interface AlertEventList {
+  alertEvents: AlertEvent[];
+  nextCursor: string | null;
+}
+
+export interface APIKeyItem {
+  id: string;
+  name: string;
+  keyPrefix: string;
+  createdAt: string;
+  revokedAt: string | null;
+}
+
+export interface APIKeyList {
+  apiKeys: APIKeyItem[];
+}
+
+export interface CreatedAPIKey {
+  id: string;
+  name: string;
+  keyPrefix: string;
+  key: string;
 }

@@ -2,6 +2,7 @@ package model
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 )
@@ -65,5 +66,45 @@ func TestTimeJSON(t *testing.T) {
 	b, _ := json.Marshal(Time(ts))
 	if string(b) != `"2026-10-26T17:04:06.2Z"` {
 		t.Fatalf("got %s", b)
+	}
+}
+
+func TestValidateAlertRule(t *testing.T) {
+	valid := AlertRule{
+		Name:            "cost spike",
+		Metric:          "cost_usd",
+		Threshold:       0,
+		WindowSeconds:   60,
+		CooldownSeconds: 60,
+		Channel:         "slack",
+		Target:          "https://hooks.slack.com/services/T00/B00/XX",
+		Enabled:         true,
+	}
+	if err := ValidateAlertRule(valid); err != nil {
+		t.Fatalf("expected valid rule (including threshold 0), got %v", err)
+	}
+
+	bad := []struct {
+		mutate func(*AlertRule)
+		field  string
+	}{
+		{func(r *AlertRule) { r.Name = "  " }, "name"},
+		{func(r *AlertRule) { r.Metric = "cpu" }, "metric"},
+		{func(r *AlertRule) { r.Threshold = -0.1 }, "threshold"},
+		{func(r *AlertRule) { r.Metric = "error_rate"; r.Threshold = 1.5 }, "threshold"},
+		{func(r *AlertRule) { r.WindowSeconds = 5 }, "windowSeconds"},
+		{func(r *AlertRule) { r.WindowSeconds = 4000; r.CooldownSeconds = 4000 }, "windowSeconds"},
+		{func(r *AlertRule) { r.CooldownSeconds = 30 }, "cooldownSeconds"},
+		{func(r *AlertRule) { r.Channel = "email" }, "channel"},
+		{func(r *AlertRule) { r.Target = "http://insecure.example.com/hook" }, "target"},
+		{func(r *AlertRule) { r.Channel = "log"; r.Target = "https://example.com" }, "target"},
+	}
+	for _, tc := range bad {
+		cp := valid
+		tc.mutate(&cp)
+		err := ValidateAlertRule(cp)
+		if err == nil || !strings.Contains(err.Error(), tc.field) {
+			t.Errorf("want error mentioning %q, got %v", tc.field, err)
+		}
 	}
 }
