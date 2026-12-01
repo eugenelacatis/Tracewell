@@ -50,7 +50,7 @@ The ~7s retry window covers a ClickHouse restart (~3s measured in round 1, when 
 7 of 100 traces to the DLQ) and a replica pod being replaced on the cluster. While it retries, the
 writer stops consuming, so Kafka lag grows but nothing is lost. A longer outage still sends everything
 consumed during it to the DLQ, which follows the contract (3 attempts, then DLQ) but needs a replay
-afterwards. The replay CLI is round 3.
+afterwards with [`dlq-replay`](#dlq-replay-cli).
 
 **Cluster inserts.** The writer always sets `distributed_foreground_insert = 1`. On the 2x2 cluster
 the tables are `Distributed`, and without it an `INSERT` returns once the receiving node has queued the
@@ -70,6 +70,58 @@ moment, the retries add up to ~7s, inside Kubernetes' 30s grace period.
 (45s, the franz-go default), and its partitions aren't consumed during that time. Nothing is lost.
 The restarted writer catches up once the session expires. A graceful restart
 (`docker compose restart writer`) has no such delay.
+
+## DLQ replay CLI
+
+`dlq-replay` (`cmd/dlq-replay`) lists and replays `traces.dlq`. writer-svc, the eval workers and the
+alerter all write `DeadLetter`s there, each keyed by the original message's key (`project_id`).
+
+| Command | What it does |
+|---|---|
+| `dlq-replay inspect` | Reads `traces.dlq` from the start and prints one line per message: its DLQ position, key, `source_topic`, `partition`, `offset`, `attempts`, `error`, and for a `traces.raw` message the `sdk_instance_id` and `batch_seq` inside it. Commits nothing. |
+| `dlq-replay replay` | Republishes each `DeadLetter.payload` to its `source_topic` with the original key, waits for `acks=all`, then commits the `traces.dlq` offsets under consumer group `dlq-replayer`. |
+| `dlq-replay inject-demo-gap` | Demo helper (beat 5). For a new random `sdk_instance_id` it sends batches 1, 2, 4, 5 (one trace each) to `traces.raw` and batch 3 to `traces.dlq` as a `DeadLetter` (`partition`/`offset` `-1`, `attempts` `0`). `/v1/integrity` shows `missingSeqs: [3]` until `replay` runs. |
+
+Env: `WRITER_KAFKA_BROKERS` (default `localhost:9092`), `TRACEWELL_PROJECT_ID` (default `proj_dev`,
+`inject-demo-gap` only). Exits `0` on success, `1` on an error, `2` on bad usage.
+
+How it behaves:
+
+- **It stops.** `inspect` and `replay` read up to the end offsets they see at startup, then exit.
+  A message that can never be stored (for example one that doesn't decode) goes back to the DLQ
+  within a second of being replayed. A tool that read until the topic went quiet would replay it
+  forever. With the snapshot it's replayed once per run and stays in the DLQ count.
+- **Commit after ack.** Offsets are committed only after the broker acks the republished messages.
+  If it stops in between, the next run replays those messages again, which is safe: every ClickHouse
+  table is a `ReplacingMergeTree`, so the extra copy collapses under `FINAL`.
+- **The group name matters.** query-svc's `/v1/integrity` computes `dlqMessages` as the `traces.dlq`
+  end offset minus `dlq-replayer`'s committed offset. A message the writer dead-letters again after a
+  replay counts again, so `dlqMessages` only reaches `0` when everything replayed was stored.
+- **Replay reaches every consumer of the source topic.** A replayed `traces.raw` message goes to the
+  writer, the eval workers and the alerter. Stored rows dedupe, including eval results (the `evals`
+  table is keyed on trace, span and evaluator), but the eval workers run their evaluators again, and
+  the alerter, which doesn't dedupe, counts the spans twice if their `start_time` is still inside a
+  rule's window. Neither matters for `inject-demo-gap`, whose batch 3 never reached `traces.raw`.
+- **A record that isn't a `DeadLetter`** stops `replay` with an error before anything in that fetch is
+  republished or committed. `inspect` shows which one it is.
+
+Run it:
+
+```
+cd services/writer
+go run ./cmd/dlq-replay inspect                     # against compose from the host
+kubectl exec deploy/writer -- /dlq-replay replay     # on a cluster; the image ships it, with the writer's env
+```
+
+On a cluster, Kafka has only an internal listener, so the tool runs inside the writer pod instead of
+on a laptop.
+
+Verified by hand against compose (2026-12-01), with writer-svc running: an undecodable message sent to
+`traces.raw` reached the DLQ within 3s. `inject-demo-gap` left batches `[1,2,4,5]` in
+`ingest_batches FINAL` and 2 unreplayed DLQ messages. `replay` replayed both and exited: batches
+`[1,2,3,4,5]`, and the undecodable one was dead-lettered once more (1 unreplayed). Rewinding
+`dlq-replayer` to the start and replaying again wrote batch 3 a second time (6 raw `traces` rows for
+the instance), and `traces FINAL` stayed at 5.
 
 ## Env vars
 
@@ -124,6 +176,11 @@ messages going straight to the DLQ while good ones are still inserted, and a DLQ
 an error so the caller doesn't commit. The integration test inserts every table twice and checks
 that `FINAL` shows one row each, with microsecond timestamps, `duration_ms`, tags and cost intact.
 `system.query_log` shows those inserts ran with `distributed_foreground_insert = 1`.
+
+`dlq-replay` unit tests: a replay round trip (each payload goes back to its `source_topic` with the
+original key, and the committed offset per partition is the last replayed + 1), no commit when the
+republish fails, nothing produced for a record that isn't a `DeadLetter`, the `inspect` line, and
+`inject-demo-gap` producing 4 `traces.raw` batches (1, 2, 4, 5) plus 1 dead letter holding batch 3.
 
 Verified by hand (round 1): `kill -9` of the writer while the example sent 100 traces left 23
 stored; the restarted writer stored the remaining 77 after the session timeout. Result: 100 in
