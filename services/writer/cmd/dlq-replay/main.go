@@ -6,8 +6,10 @@
 //	dlq-replay inject-demo-gap  demo helper: batches 1,2,4,5 to traces.raw, batch 3 to traces.dlq
 //
 // inspect and replay read up to the end offsets they see at startup and then exit. Reading "until
-// the topic goes quiet" would loop forever on a message that can never be stored: replay sends it
-// back to traces.raw, the writer dead-letters it again within a second, and replay would read it again.
+// the topic goes quiet" could loop forever: whatever a replay sends back that fails again is
+// dead-lettered within seconds, and replay would read it again. Replay also skips (and commits past)
+// messages writer-svc could never store, such as one that doesn't decode, because every consumer of
+// traces.raw would dead-letter it again and each run would multiply it.
 //
 // Replay commits under consumer group dlq-replayer, and only after the broker has acked the
 // republished messages (acks=all). query-svc's /v1/integrity counts unreplayed messages as the
@@ -34,11 +36,13 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	tracewellv1 "github.com/eugenelacatis/tracewell/proto/tracewellv1"
+	"github.com/eugenelacatis/tracewell/services/writer/internal/pipeline"
+	"github.com/eugenelacatis/tracewell/services/writer/internal/rows"
 )
 
 const (
 	topicDLQ = "traces.dlq"
-	topicRaw = "traces.raw"
+	topicRaw = pipeline.TopicTraces
 	group    = "dlq-replayer"
 )
 
@@ -114,27 +118,40 @@ func replay(ctx context.Context, cl *kgo.Client, adm *kadm.Client, brokers kgo.O
 		return err
 	}
 	committed, err := adm.FetchOffsets(ctx, group)
+	if err == nil {
+		// A partition-level error must stop us: falling back to the log start would replay
+		// everything in that partition again.
+		err = committed.Error()
+	}
 	if err != nil {
 		return fmt.Errorf("fetch %s offsets: %w", group, err)
 	}
 	from := start
+	var startAt kadm.Offsets
 	for p := range from {
-		if o, ok := committed.Lookup(topicDLQ, p); ok && o.Err == nil && o.At > from[p] {
+		if o, ok := committed.Lookup(topicDLQ, p); ok && o.At > from[p] {
 			from[p] = o.At
 		}
+		startAt.AddOffset(topicDLQ, p, from[p], -1)
 	}
-	n := 0
+	// Commit where each partition starts, including partitions with nothing to replay.
+	// kafka-exporter reports -1 for a partition the group has never committed, which would hold
+	// /v1/integrity's dlqMessages above 0 after a full replay on a fresh cluster. from is never
+	// behind the committed offset nor past a waiting message, so this skips and repeats nothing.
+	resp, err := adm.CommitOffsets(ctx, group, startAt)
+	if err == nil {
+		err = resp.Error()
+	}
+	if err != nil {
+		return fmt.Errorf("commit %s start offsets: %w", group, err)
+	}
+	var replayed, skipped int
 	err = readRange(ctx, brokers, from, end, func(recs []*kgo.Record) error {
-		if err := replayBatch(ctx, cl, adm, recs); err != nil {
-			return err
-		}
-		for _, r := range recs {
-			fmt.Fprintln(out, "replayed", describe(r))
-		}
-		n += len(recs)
-		return nil
+		r, s, err := replayBatch(ctx, cl, adm, recs, out)
+		replayed, skipped = replayed+r, skipped+s
+		return err
 	})
-	fmt.Fprintf(out, "replayed %d messages; offsets committed under group %s\n", n, group)
+	fmt.Fprintf(out, "replayed %d, skipped %d; offsets committed under group %s\n", replayed, skipped, group)
 	return err
 }
 
@@ -148,33 +165,74 @@ type committer interface {
 
 // replayBatch republishes each DeadLetter's payload to its source topic under the dead letter's
 // own key, which every producer of traces.dlq sets to the original message's key (project_id).
-// It commits the traces.dlq offsets only after every republished record is acked, so a crash in
-// between means a rerun replays them again, which dedupes in ClickHouse.
-func replayBatch(ctx context.Context, p producer, c committer, recs []*kgo.Record) error {
+//
+// A record that replayable rejects is skipped, not republished. writer-svc, the alerter and the
+// eval workers would each dead-letter it again, so every run would multiply it. It stays in
+// traces.dlq, where inspect still shows it, but its offset is committed so it doesn't count as
+// waiting and doesn't hold back later runs.
+//
+// Offsets, skipped ones included, are committed only after every republished record is acked, so a
+// crash in between means a rerun replays them again, which dedupes in ClickHouse. A line per
+// record is printed once the commit succeeds.
+func replayBatch(ctx context.Context, p producer, c committer, recs []*kgo.Record, out io.Writer) (replayed, skipped int, err error) {
 	var offsets kadm.Offsets
-	republish := make([]*kgo.Record, 0, len(recs))
+	var republish []*kgo.Record
+	lines := make([]string, 0, len(recs))
 	for _, r := range recs {
-		var dl tracewellv1.DeadLetter
-		if err := proto.Unmarshal(r.Value, &dl); err != nil {
-			return fmt.Errorf("%s %d@%d is not a DeadLetter: %w", r.Topic, r.Partition, r.Offset, err)
-		}
-		if dl.SourceTopic == "" {
-			return fmt.Errorf("%s %d@%d has no source_topic", r.Topic, r.Partition, r.Offset)
-		}
-		republish = append(republish, &kgo.Record{Topic: dl.SourceTopic, Key: r.Key, Value: dl.Payload})
 		offsets.AddOffset(r.Topic, r.Partition, r.Offset+1, -1) // records arrive in order, so the last one wins
+		rec, err := replayable(r)
+		if err != nil {
+			lines = append(lines, fmt.Sprintf("skipped (%v) %s", err, describe(r)))
+			continue
+		}
+		republish = append(republish, rec)
+		lines = append(lines, "replayed "+describe(r))
 	}
-	if err := p.ProduceSync(ctx, republish...).FirstErr(); err != nil {
-		return fmt.Errorf("republish (nothing committed, rerun to retry): %w", err)
+	if len(republish) > 0 {
+		if err := p.ProduceSync(ctx, republish...).FirstErr(); err != nil {
+			return 0, 0, fmt.Errorf("republish (nothing committed, rerun to retry): %w", err)
+		}
 	}
 	resp, err := c.CommitOffsets(ctx, group, offsets)
 	if err == nil {
 		err = resp.Error()
 	}
 	if err != nil {
-		return fmt.Errorf("commit %s offsets (messages were republished; a rerun replays them again, which dedupes): %w", group, err)
+		return 0, 0, fmt.Errorf("commit %s offsets (messages were republished; a rerun replays them again, which dedupes): %w", group, err)
 	}
-	return nil
+	for _, l := range lines {
+		fmt.Fprintln(out, l)
+	}
+	return len(republish), len(recs) - len(republish), nil
+}
+
+// replayable returns the record to republish for one traces.dlq record, or why there is none:
+// it isn't a DeadLetter, or its payload is one writer-svc can never store. That check is the
+// writer's own decode and row conversion, so replay skips exactly what the writer would reject.
+func replayable(r *kgo.Record) (*kgo.Record, error) {
+	var dl tracewellv1.DeadLetter
+	if err := proto.Unmarshal(r.Value, &dl); err != nil {
+		return nil, fmt.Errorf("not a DeadLetter: %w", err)
+	}
+	var err error
+	switch dl.SourceTopic {
+	case pipeline.TopicTraces:
+		var b tracewellv1.IngestBatch
+		if err = proto.Unmarshal(dl.Payload, &b); err == nil {
+			_, err = rows.FromIngestBatch(&b, 0, 0)
+		}
+	case pipeline.TopicEvals:
+		var e tracewellv1.EvalResult
+		if err = proto.Unmarshal(dl.Payload, &e); err == nil {
+			_, err = rows.FromEvalResult(&e)
+		}
+	default:
+		err = fmt.Errorf("unknown source_topic %q", dl.SourceTopic)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &kgo.Record{Topic: dl.SourceTopic, Key: r.Key, Value: dl.Payload}, nil
 }
 
 // dlqBounds returns each traces.dlq partition's first retained offset and its end offset now.
@@ -270,8 +328,15 @@ func injectDemoGap(ctx context.Context, p producer, projectID string, out io.Wri
 	if err != nil {
 		return err
 	}
-	if err := p.ProduceSync(ctx, append(raw, dead)...).FirstErr(); err != nil {
-		return err
+	// Two sends, dead letter first: if it fails, nothing was sent and a rerun starts clean with a
+	// new instance. Only a failure of the second send leaves this instance partial (its gap then
+	// can't be fully healed), so that error names it.
+	if err := p.ProduceSync(ctx, dead).FirstErr(); err != nil {
+		return fmt.Errorf("send batch 3 to %s (nothing sent, rerun): %w", topicDLQ, err)
+	}
+	if err := p.ProduceSync(ctx, raw...).FirstErr(); err != nil {
+		return fmt.Errorf("send batches 1,2,4,5 to %s: sdk_instance_id=%s is left partial, ignore it in /integrity and rerun: %w",
+			topicRaw, instance, err)
 	}
 	fmt.Fprintf(out, "project_id=%s sdk_instance_id=%s: batches 1,2,4,5 sent to %s, batch 3 sent to %s\n",
 		projectID, instance, topicRaw, topicDLQ)
