@@ -58,6 +58,52 @@ Branch: `a/round-2`
   trace lands. `SELECT count() FROM tracewell.traces FINAL` matches what was sent.
 - `docs/services/ingest.md` and `sdk/ts/README.md` are updated or written.
 
-### Deferred
-DLQ replay CLI and retry hardening (round 3). Writer gap tracking for the completeness page
-(round 4).
+Status: Round 2 merged in PRs #10 and #11. Gateway verification runs once `d/round-2` merges.
+
+## Round 3 (final): DLQ replay CLI, gateway verification, write-path ADR
+
+Branch: `a/round-3` (starts after the Round 2 integration check passes on `main`)
+
+Dates: PR open Thu Dec 3, merged by the Fri Dec 4 code freeze, EKS rehearsal Sat Dec 5 (schedule in
+`docs/PLAN.md`).
+
+Note: `writer-svc` already writes `tracewell.ingest_batches` (`sdk_instance_id`, `batch_seq`,
+`trace_count`, `span_count`), so gap detection needs no writer schema change. Track D's
+`GET /v1/integrity` reads `ingest_batches FINAL` directly.
+
+### Build
+
+1. **DLQ inspect and replay CLI** (`services/writer/cmd/dlq-replay`)
+   - `dlq-replay inspect`: reads `traces.dlq` from offset 0 without committing and prints message
+     count, `source_topic`, `partition`, `offset`, `attempts`, `error`, and `sdk_instance_id` /
+     `batch_seq` decoded from `DeadLetter.payload` when `source_topic` is `traces.raw`.
+   - `dlq-replay replay`: consumes `traces.dlq` (group `dlq-replayer`), republishes
+     `DeadLetter.payload` to `DeadLetter.source_topic` with the original message key (`project_id`),
+     waits for `acks=all`, and commits `traces.dlq` offsets only after produce succeeds.
+   - `dlq-replay inject-demo-gap`: helper for Beat 5 of the final demo. Sends batches `1..5` for a
+     fresh `sdk_instance_id` where batch `3` goes straight to `traces.dlq` as a `DeadLetter` (batches
+     `1, 2, 4, 5` go to `traces.raw`), so `/integrity` displays missing `batch_seq` `3` until
+     `dlq-replay replay` heals it.
+   - Config via `WRITER_KAFKA_BROKERS` (default `localhost:9092`) and `TRACEWELL_PROJECT_ID` (default
+     `proj_dev` for `inject-demo-gap`).
+   - Unit tests: round-trip `DeadLetter` decode/republish, offset commit only after ack, `inject-demo-gap`
+     producing 4 raw batches and 1 dead letter.
+
+2. **Gateway end-to-end verification** (`examples/`)
+   - Run `chatbot.py`, `chatbot.ts` (HTTP), `chatbot.ts --grpc`, and `burst.py --count 500` through
+     Envoy (`TRACEWELL_HOST=http://localhost:8080`) on compose and on EKS. Fix any transport edge cases
+     that show up through Envoy HTTP/2.
+
+3. **ADR and report section** (`docs/adr/003-at-least-once-and-completeness.md`, `docs/REPORT.md`)
+   - Explain why Tracewell pairs Kafka at-least-once delivery (`acks=all`, manual offset commit) with
+     `idempotency_key` + `ReplacingMergeTree` and `batch_seq` gap tracking instead of two-phase commit,
+     and why `ingest-svc` fails open when Redis is down.
+
+### Done when
+- `go test ./...` passes in `services/writer` and `services/ingest`; `npm test && npm run lint` passes
+  in `sdk/ts`.
+- `dlq-replay inject-demo-gap` creates a visible `[3]` gap in `GET /v1/integrity`, `dlq-replay replay`
+  clears the gap to `[]`, and re-running replay produces zero duplicate traces in
+  `SELECT count() FROM tracewell.traces FINAL`.
+- `docs/services/writer.md` documents `dlq-replay`, and `docs/adr/003-at-least-once-and-completeness.md`
+  is merged.

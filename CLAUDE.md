@@ -26,7 +26,7 @@ stop and tell the user which track owns it and what change is needed. Don't make
 | B: Data platform & infra | `deploy/`, `docker-compose.yml`, `loadtest/`, `.github/`, ClickHouse/Postgres migrations (`deploy/migrations/`) |
 | C: Evals & alerting | `workers/evals/`, `services/alerter/` |
 | D: Read path & product | `services/query/`, `web/`, `gateway/` |
-| Shared (all tracks review) | `proto/`, `docs/`, `CLAUDE.md` |
+| Shared (all tracks review) | `proto/`, `docs/`, `CLAUDE.md`, `AGENTS.md` |
 
 ## Contract rules (`proto/`)
 

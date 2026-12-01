@@ -44,6 +44,21 @@ goes through the gateway on 8080. Alongside `apps`, start `monitoring` for step 
 | 12 | `system.parts` on each shard and replica | Rows split across 2 shards. Both replicas of a shard match | B |
 | 13 | Delete one Kafka broker pod and one ClickHouse replica pod during step 2 with `--count 200` | Count matches 200, dashboard keeps serving | B |
 
+## Round 3 (final): completeness, HPA, chaos, AWS EKS
+
+Run on `kind` first, then against the AWS EKS load balancers (`GATEWAY_URL`, `WEB_URL`) on Friday/Saturday before recording the backup demo video.
+
+| # | Step | Expected | Owner if it fails |
+|---|---|---|---|
+| 1 | `deploy/eks/up.sh` (or `deploy/kind/up.sh` locally) | All pods `Running`/`Completed`, all 11 PVCs `Bound`, `gateway` and `web` reachable | B |
+| 2 | Beat 1: `chatbot.py --count 5` (HTTP) and `chatbot.ts --grpc --count 5` against `GATEWAY_URL` | 10 traces visible in `WEB_URL` within ~2s with all 5 evaluators; second load of `/v1/metrics` returns `X-Cache: HIT` | A / D / C |
+| 3 | Beat 2: run `k6` `noisy_neighbor` scenario (`tw_demo_otherkey` at 500 rps + `tw_dev_localkey` probe) | `proj_demo` gets `429`s; `proj_dev` stays `<100ms` p95; opening a `proj_demo` trace URL as `dev@tracewell.local` returns HTTP `404` | A / D |
+| 4 | Beat 3: run `k6` `fanout_load` across 12 seeded tenant keys | All 6 `traces.raw` partitions advance; `kubectl get hpa` scales `ingest` and `evals`; Grafana lag returns to `0` | B / C |
+| 5 | Beat 4: `bash deploy/scripts/chaos-demo.sh` (kills 1 Kafka broker, 1 ClickHouse replica, and `redis` during 500 traces) | `500/500` traces stored, `ingest_rate_limit_errors_total > 0` (fail-open), `cluster-proof.sh` passes | B / A |
+| 6 | Beat 5: `dlq-replay inject-demo-gap`, check `/integrity`, then `dlq-replay replay`, refresh `/integrity` | `/integrity` shows missing `batch_seq = 3` and `dlqMessages >= 1`, then `0` open gaps, `dlqMessages = 0`, and zero duplicates after replay | A / D |
+| 7 | Beat 6: trigger `cost_usd` rule in `/alerts`, click the Slack message link | Slack message arrives within ~40s and links to `WEB_URL/traces?from=...&to=...` | C / D |
+| 8 | Record uninterrupted 8-minute backup video; after Monday's class, run `deploy/eks/down.sh` | Zero lingering EKS nodes, NLBs, or EBS volumes in AWS | D / B |
+
 ## Assessment (copy this block per round)
 
 ```

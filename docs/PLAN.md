@@ -1,114 +1,69 @@
-# Tracewell — LLM Observability Platform: Project Plan (CMPE 273)
+# Tracewell: LLM Observability Platform Project Plan (CMPE 273)
 
 ## Context
-Team: Eugene Lacatis, Rosnita Dey, Robbie Tambunting, Lucas Nguyen. The repo has only a README stub.
-Goal: build an enterprise-style distributed LLM observability tool (like Langfuse/Helicone) that shows
-four course concepts: message queues/streaming, microservices behind a gateway, replication/sharding,
-and fault tolerance/scaling. MVP covers trace ingestion via SDK, a dashboard with search, async evals,
-and alerting. Timeline: Oct 6 to Dec 5 (~9 weeks; change it once the syllabus dates are known).
+Team: Eugene Lacatis, Rosnita Dey, Robbie Tambunting, Lucas Nguyen.
+Goal: build an enterprise distributed LLM observability platform (similar to Langfuse or Helicone) that demonstrates four CMPE 273 concepts: message queues and streaming, microservices behind a gateway, replication and sharding, and fault tolerance with horizontal scaling. The live demo, backup video, slide deck, and written report are all due Monday, Dec 7, 2026.
 
-## Stack decision (picked for learning value)
-- **Go** for the hot-path services: ingest, writer, query and alerter. You learn concurrency, gRPC and
-  backpressure.
-- **Python** for the eval workers, because the LLM-as-judge and NLP tooling lives there.
-- **TypeScript**: Next.js dashboard and the TS SDK.
-- **Kafka** (Strimzi operator on k8s) as the event backbone. Use partitioned topics keyed by `project_id`.
-- **ClickHouse**, 2 shards x 2 replicas (ReplicatedMergeTree + Distributed table), for traces and
-  analytics. This is where you show sharding and replication.
-- **Postgres** for metadata: orgs, projects, API keys, alert rules. **Redis** for rate limits and caching.
-- **Kubernetes**: run `kind` locally, deploy to **EKS** for the final demo (Helm charts). Self-hosting
-  Kafka and ClickHouse on k8s teaches more than managed Kinesis/Dynamo, because AWS-managed services hide
-  the distributed mechanics you're graded on. The EKS deploy still gives you the AWS experience.
-  Cost note: EKS is about $0.10/hr for the control plane plus nodes. Run it only during demo weeks.
-- **Protobuf** contracts shared by every service. **Prometheus + Grafana + OpenTelemetry** to observe
-  the observability platform itself.
+## Stack decision
+Go runs the hot-path services (ingest, writer, query, and alerter) for concurrency, gRPC, and backpressure. Python runs the eval workers (`llm_judge`, `toxicity`, `pii`, `latency`, `empty_completion`) where the NLP and judge SDKs live. TypeScript powers the Next.js 16 dashboard and `@tracewell/sdk`.
+
+Kafka (Strimzi KRaft operator on Kubernetes, 3 brokers, RF=3, `min.insync.replicas=2`) carries events keyed by `project_id`. ClickHouse (`2 shards x 2 replicas` using `ReplicatedReplacingMergeTree` and `Distributed` tables with 3 ClickHouse Keeper nodes) stores traces, spans, evals, and batch sequence records. Postgres holds metadata (orgs, users, memberships, projects, API keys, alert rules, alert events), and Redis handles rate limits, login sessions, and query response caching.
+
+`docker compose` handles fast local dev, `kind` validates the multi-node cluster locally, and AWS EKS (Helm + Strimzi + Altinity operators + AWS NLBs) hosts the final demo. EKS runs only during the final rehearsal and Monday demo window (~$0.35/hr total across 3 `t3.large` nodes). Protobuf (`buf`) pins contracts across Go, Python, and TypeScript, and Prometheus + Grafana observe the platform itself.
 
 ## Architecture
 ```
-SDK (py/ts) --> [API Gateway: Envoy/Kong] --> ingest-svc (Go) --> Kafka: traces.raw
-                                                                   |-> writer-svc (Go) --> ClickHouse (sharded/replicated)
-                                                                   |-> eval-workers (Py) --> Kafka: evals.results --> writer
-                                                                   |-> alerter (Go, windowed aggs) --> Slack/webhook
-Dashboard (Next.js) --> gateway --> query-svc (Go) --> ClickHouse + Postgres + Redis cache
-Failed messages --> traces.dlq (retry/replay tool)
+SDK (py/ts) --> [API Gateway: Envoy :8080] --> ingest-svc (Go) --> Kafka: traces.raw
+                                                                    |-> writer-svc (Go) --> ClickHouse (2x2)
+                                                                    |-> eval-workers (Py) --> Kafka: evals.results --> writer
+                                                                    |-> alerter (Go, 10s sliding windows) --> Slack/webhook
+Dashboard (Next.js) --> Envoy :8080 --> query-svc (Go) --> ClickHouse + Postgres + Redis cache
+Processing failures --> traces.dlq --> dlq-replay CLI
 ```
 
 ## Monorepo layout
-`proto/`, `services/{ingest,writer,query,alerter}` (Go), `workers/evals` (Python), `sdk/{python,ts}`,
-`web/` (Next.js), `deploy/{helm,kind}`, `docker-compose.yml` (fast local dev), `loadtest/` (k6),
-`docs/` (design doc, ADRs, report).
+`proto/`, `services/{ingest,writer,query,alerter}` (Go), `workers/evals` (Python), `sdk/{python,ts}`, `web/` (Next.js), `gateway/` (Envoy), `deploy/{helm,kind,eks,k8s,migrations,monitoring,scripts}`, `docker-compose.yml`, `loadtest/` (k6), `docs/` (contracts, tracks, ADRs, report).
 
 ## 4-way split
-Each track owns one vertical slice end to end, plus one distributed-systems concept it must demo.
 
-| Track | Owns | DS concept it demos |
+| Track | Owner | Folders | DS concept it demos |
+|---|---|---|---|
+| A: Write path | Lucas | `sdk/`, `services/ingest/`, `services/writer/`, `examples/` | Message queues, idempotency, DLQ replay |
+| B: Data platform & infra | Robbie | `deploy/`, `docker-compose.yml`, `loadtest/`, `.github/` | Replication/sharding (CH 2x2, Kafka RF=3), fault tolerance, HPA |
+| C: Evals & alerting | Rosnita | `workers/evals/`, `services/alerter/` | Consumer groups, stateful sliding-window stream processing |
+| D: Read path & product | Eugene | `services/query/`, `web/`, `gateway/` | API gateway, multi-tenancy, caching, completeness UI |
+
+## Current status and rounds
+
+| Round | Status | Covers |
 |---|---|---|
-| **A: Write path** | Python + TS SDKs (batching, async flush, retry with backoff), Go ingest-svc (gRPC + HTTP, API-key auth, Redis rate limit, idempotency keys), Kafka producer, Go writer-svc (batch inserts, exactly-once-ish dedupe), DLQ + replay CLI | Message queue/streaming, idempotency |
-| **B: Data platform & infra** | kind + EKS clusters, Helm charts, Strimzi Kafka (3 brokers, RF=3), ClickHouse 2x2 cluster + schema/migrations, Postgres, GitHub Actions CI/CD, Prometheus/Grafana, chaos tests (kill broker/replica), k6 load tests, HPA | Replication/sharding, fault tolerance + scaling |
-| **C: Evals & alerting** | Python eval workers (consumer group, LLM-as-judge, toxicity/PII/latency scorers, horizontal scaling by partition), Go alerter (sliding-window cost/error/p95 rules from Postgres, dedupe and cooldown, Slack/webhook) | Consumer groups, stream processing |
-| **D: Read path & product** | API gateway config (Envoy/Kong: routing, auth, rate limits), Go query-svc (filtering, pagination, aggregations, Redis cache), Next.js dashboard (trace list/detail, session view, cost/latency charts, eval scores, alert-rule CRUD), auth/multi-tenancy (orgs/projects) | Microservices + gateway, caching |
+| 1 | Done (`#5` D, `#6` A, `#7` C, `#8` B) | Walking skeleton: Python SDK, HTTP ingest, writer, rule-based evals, error-rate alerter, query-svc, trace list/detail, compose, CI |
+| 2 | A (`#11`), B (`#12`), C (`#13`) merged; D (`d/round-2`) in progress | TS SDK, gRPC ingest, Redis rate limits and cache, Envoy gateway, login/multi-tenancy, `llm_judge`/`toxicity`/`pii`, full alerter + Slack, dashboard charts/sessions/alert CRUD/API keys, `kind` + Helm, Strimzi x3, ClickHouse 2x2, Prometheus/Grafana |
+| 3 (Final) | Starts after Round 2 integration passes on `main` | DLQ replay CLI, `GET /v1/integrity` + `/integrity` completeness page, pre-baked `evals` image, `ALERTER_WEB_URL`, 12-tenant `k6` load test across all 6 partitions, HPA (`ingest`, `evals`), chaos script, AWS EKS deploy, 4 ADRs, report, slide deck, backup video |
 
-Suggested owners: **Eugene → D** (Next.js background; as PM, D also gives a full view of the system).
-Rosnita, Robbie and Lucas pick from A/B/C based on interest. B suits whoever wants infra/DevOps. C suits
-whoever wants ML/Python. A suits whoever wants Go/systems.
+## Final demo script (6 beats, ~8 minutes on AWS EKS)
 
-**Shared contracts (all 4, week 1):** `proto/trace.proto` (Trace/Span/Generation: model, prompt,
-completion, tokens, cost, latency, metadata), Kafka topic names and keys, ClickHouse table schema,
-query API (OpenAPI). Nobody codes against another track until these are merged.
-
-## Milestones
-1. **Wk 1 (Oct 6–12): Design.** Design doc + ADRs (Kafka vs alternatives, ClickHouse vs Postgres for
-   traces), proto contracts, repo skeleton, docker-compose with Kafka/ClickHouse/Postgres/Redis.
-2. **Wk 2–3 (to Oct 26): Walking skeleton.** SDK → ingest → Kafka → writer → ClickHouse (single node)
-   → query → dashboard trace list. One real LLM call shows up in the UI. *This is the most important
-   milestone.*
-3. **Wk 4–5 (to Nov 9): Features + k8s.** Evals and alerting live. Auth/multi-tenancy. Everything runs on
-   kind via Helm. ClickHouse switches to 2x2, Kafka to 3 brokers.
-4. **Wk 6–7 (to Nov 23): Resilience + scale.** DLQ/replay, retries, HPA on ingest/eval workers, chaos
-   demos, k6 load test (target: sustain ~5k spans/s locally, p99 ingest < 100ms).
-5. **Wk 8 (to Nov 30): EKS + polish.** Deploy to EKS, Grafana dashboards, report draft.
-6. **Wk 9 (to Dec 5): Buffer + demo rehearsal.**
-
-## Rounds
-Work moves in rounds. Each round goes contracts, then parallel build, then integration, then
-assessment. Contracts live in `docs/contracts/`, each track's brief in `docs/tracks/`, and the
-end-to-end check plus the assessment template in `docs/INTEGRATION.md`. The rounds map onto the
-milestones above, and nothing in this plan is cut:
-
-| Round | Covers |
-|---|---|
-| 1 | Walking skeleton: Python SDK, HTTP ingest, writer, rule-based evals, alerter skeleton, query-svc, trace list/detail, compose, CI |
-| 2 | TS SDK, gRPC ingest, Redis rate limits and cache, gateway, auth/multi-tenancy, LLM-as-judge/toxicity/PII, full alerter, dashboard charts/sessions/alert CRUD, kind + Helm, Strimzi x3, ClickHouse 2x2, Prometheus/Grafana |
-| 3 | DLQ replay CLI, retries, HPA, chaos tests, k6 load test |
-| 4 | Writer gap tracking + integrity page, EKS deploy, report, demo rehearsal |
-
-## Team process
-- GitHub Projects board with one swimlane per track. Each PR needs 1 review from another track.
-- Two short syncs per week (async standup in Discord/Slack on the other days).
-- `main` protected; CI runs lint + unit tests + `docker compose up` smoke test.
-
-## Verification (final demo script)
-1. `examples/chatbot.py` makes OpenAI/Claude calls through the SDK. Traces appear in the dashboard
-   within ~2s.
-2. Eval scores attach to traces asynchronously. An injected cost spike fires a Slack alert.
-3. k6 load test in Grafana: throughput and lag, with HPA scaling ingest pods.
-4. Chaos: kill a Kafka broker and a ClickHouse replica mid-load. No data loss (row counts match the sent
-   count), and queries keep serving.
-5. Show shard distribution (`system.parts` per shard) and consumer-group partition assignment.
+1. `examples/chatbot.py` (HTTP) and `examples/chatbot.ts --grpc` (HTTP/2 gRPC) send traces through the AWS NLB and Envoy gateway. Traces render in the dashboard within ~2s with async `pii`, `toxicity`, and `llm_judge` scores, and repeated reads flip `X-Cache` from `MISS` to `HIT`.
+2. Flood `proj_demo` at 500 req/s (`429 Retry-After` spike in Grafana) while `proj_dev` keeps low p95 ingest latency, and confirm direct URLs to `proj_demo` traces return `404` when logged into `org_dev`.
+3. Run `k6` across 12 seeded project keys so all 6 Kafka partitions carry traffic. Show `kubectl get hpa` scaling `ingest` and `evals` pods while consumer-group lag rises and drains back to `0` in Grafana.
+4. Delete 1 Kafka broker pod, 1 ClickHouse replica pod, and the Redis pod mid-load. Show `ingest-svc` failing open (`ingest_rate_limit_errors_total` increments with zero customer traces dropped), `query-svc` serving directly from ClickHouse, and `deploy/scripts/cluster-proof.sh` confirming rows split across 2 shards with matching replicas.
+5. Inject a failed batch onto `traces.dlq`. Open `/integrity` to show the missing `batch_seq` gap and DLQ count, run `dlq-replay replay`, and refresh `/integrity` to confirm `0` open gaps and zero duplicate rows under `FINAL`.
+6. Trigger a `cost_usd` rule in `/alerts`, receive the Slack webhook message within ~40s (the alerter reloads rules every 30s), and click its link straight into the filtered EKS `/traces?from=...&to=...` window.
 
 ## Differentiation: provable completeness
-Hosted tools like Respan, LangSmith and Helicone already cover gateways, tracing, evals and alerts, so
-Tracewell won't compete on feature count. Its angle is showing that no trace was lost. Each SDK process
-picks a random `sdk_instance_id` and numbers its batches with `batch_seq` (1, 2, 3...). The writer
-tracks the highest contiguous `batch_seq` per instance and records any gaps. A dashboard page can then
-show sent vs. stored, open gaps, the DLQ count and per-stage lag, which turns the chaos demo (step 4
-above) into something visible in the product.
+Hosted tools like Respan, LangSmith, and Helicone already cover gateways, tracing, evals, and alerts. Tracewell focuses on proving that no trace was lost under failure. Each SDK process generates a random `sdk_instance_id` and numbers batches sequentially with `batch_seq` (`1, 2, 3...`). `writer-svc` already records every stored batch in `tracewell.ingest_batches`. In Round 3, `query-svc` exposes `GET /v1/integrity` to scan `ingest_batches FINAL` for sequence gaps alongside Prometheus DLQ and lag counters, and `/integrity` in `web` surfaces sent vs. stored batches, missing sequence numbers, DLQ messages, and consumer lag during the chaos and replay demo.
 
-Status: the two fields are in `proto/trace.proto` now so nobody codes against `IngestBatch` without
-them. The SDKs should fill them in from the start (Track A). The writer gap tracking (Track A) and the
-integrity page (Track D) wait until after the walking skeleton. Decide around Nov 9 whether to build
-them.
+## Final-week schedule (Mon Nov 30 to Mon Dec 7)
 
-## On approval
-Write this plan to `docs/PLAN.md`, update `README.md` with the project summary and team tracks, and
-scaffold the monorepo directories + `proto/trace.proto` draft + `docker-compose.yml`.
+We're running the full 4-way split: each owner builds Round 3 of their own track (`a.md`, `b.md`, `c.md`, `d.md`), writes their ADR, and writes their section of `docs/REPORT.md`. Round 3 PRs open Thursday night, code freezes Friday Dec 4, and Saturday is for EKS and the backup video.
+
+| Day | Milestone | A (Lucas) | B (Robbie) | C (Rosnita) | D (Eugene) |
+|---|---|---|---|---|---|
+| Mon Nov 30 | Merge PR #14 and PR #15 | Review #14/#15 | Review #14/#15 | Review #14/#15 | Merge #14/#15, run the Round 2 integration check |
+| Tue Dec 1 to Thu Dec 3 | Round 3 build, PRs open Thu night | `cmd/dlq-replay` (`inspect`, `replay`, `inject-demo-gap`), Envoy HTTP/gRPC SDK check, ADR `003` | GHCR `linux/amd64` CI, `sdk-ts` job, blocking `evals` ruff, `deploy/eks/`, `values-eks.yaml`, `evals` `1536Mi`, HPA, `003_loadtest_tenants.sql`, `loadtest/k6.js`, `chaos-demo.sh` | Pre-baked `Detoxify` in `workers/evals/Dockerfile`, `ALERTER_WEB_URL` in `services/alerter`, partition rebalance check | `GET /v1/integrity` in `services/query`, `/integrity` page in `web` |
+| Fri Dec 4 | Code freeze and merge | Merge `a/round-3`, write the write-path report section | Merge `b/round-3`, write ADRs `001`/`002`/`004` and the infra report section | Merge `c/round-3`, write the evals/alerter report section and slide draft | Merge `d/round-3`, run the full Round 3 integration on `kind` |
+| Sat Dec 5 | EKS bring-up and backup video | Rehearse beats 1 and 5 on EKS | Bring up EKS (`deploy/eks/up.sh`), check `k6`, HPA, and `chaos-demo.sh` | Check the Slack deep link and the 6-partition eval rebalance on EKS | Record the 8-minute backup video on EKS, finish the report and slides |
+| Sun Dec 6 | Rehearsal | Dry run | Dry run | Dry run | Dry run, check EKS cost and health |
+| Mon Dec 7 | Presentation and teardown | Present | Present, run `deploy/eks/down.sh` right after class | Present | Present |
+
+The 12 load-test tenants for beat 3 are pinned in `docs/contracts/postgres_round3.sql`, so Track B's migration and `k6` script and anyone else testing against them use the same keys.
