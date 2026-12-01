@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { Suspense } from "react";
 import Link from "next/link";
+import { unstable_rethrow } from "next/navigation";
 import { AppShell } from "@/components/shell";
 import { ErrorState, SkeletonRows } from "@/components/states";
 import { formatCost, formatNumber, formatTime } from "@/lib/format";
@@ -44,6 +45,7 @@ async function SessionTable({
   try {
     data = await listSessions({ cursor: stack.at(-1), limit: PAGE_SIZE });
   } catch (err) {
+    unstable_rethrow(err);
     return <ErrorState error={err} />;
   }
 

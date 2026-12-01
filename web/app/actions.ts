@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { cookies } from "next/headers";
-import { redirect } from "next/navigation";
+import { redirect, unstable_rethrow } from "next/navigation";
 import {
   cookieOptions,
   PROJECT_COOKIE,
@@ -118,6 +118,7 @@ export async function createProjectAction(
     const created = await createProject(orgId, name);
     createdId = created.id;
   } catch (err) {
+    unstable_rethrow(err);
     return { error: errorMessage(err) };
   }
   const store = await cookies();
@@ -175,6 +176,7 @@ export async function saveAlertRuleAction(
       });
     }
   } catch (err) {
+    unstable_rethrow(err);
     return { error: errorMessage(err) };
   }
 
@@ -188,7 +190,8 @@ export async function toggleAlertRuleAction(formData: FormData): Promise<void> {
   if (!id) return;
   try {
     await patchAlertRule(id, { enabled });
-  } catch {
+  } catch (err) {
+    unstable_rethrow(err);
     // Surface state on re-render.
   }
   revalidatePath("/alerts");
@@ -199,7 +202,8 @@ export async function deleteAlertRuleAction(formData: FormData): Promise<void> {
   if (!id) return;
   try {
     await deleteAlertRule(id);
-  } catch {
+  } catch (err) {
+    unstable_rethrow(err);
     // Surface state on re-render.
   }
   revalidatePath("/alerts");
@@ -222,6 +226,7 @@ export async function createAPIKeyAction(
     revalidatePath("/settings/api-keys");
     return { createdKey };
   } catch (err) {
+    unstable_rethrow(err);
     return { error: errorMessage(err) };
   }
 }
@@ -232,7 +237,8 @@ export async function revokeAPIKeyAction(formData: FormData): Promise<void> {
   if (!ctx.activeProject || !id) return;
   try {
     await revokeAPIKey(ctx.activeProject.id, id);
-  } catch {
+  } catch (err) {
+    unstable_rethrow(err);
     // Surface state on re-render.
   }
   revalidatePath("/settings/api-keys");

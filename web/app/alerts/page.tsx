@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
+import { unstable_rethrow } from "next/navigation";
 import { AlertsManager } from "@/components/alerts-manager";
 import { AppShell } from "@/components/shell";
 import { ErrorState } from "@/components/states";
@@ -37,6 +38,7 @@ export default async function AlertsPage({
     rulesData = r;
     eventsData = e;
   } catch (err) {
+    unstable_rethrow(err);
     loadError = err;
   }
 

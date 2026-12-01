@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { Suspense } from "react";
 import Link from "next/link";
+import { unstable_rethrow } from "next/navigation";
 import { AppShell } from "@/components/shell";
 import { ErrorState, SkeletonRows, StatusBadge } from "@/components/states";
 import { formatCost, formatDuration, formatNumber, formatTime } from "@/lib/format";
@@ -57,6 +58,7 @@ async function TraceTable({
       to,
     });
   } catch (err) {
+    unstable_rethrow(err);
     return <ErrorState error={err} />;
   }
 

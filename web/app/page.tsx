@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
+import { unstable_rethrow } from "next/navigation";
 import {
   CostChart,
   ErrorRateChart,
@@ -65,6 +66,7 @@ export default async function OverviewPage({
     metrics = m;
     evaluators = ev.evaluators;
   } catch (err) {
+    unstable_rethrow(err);
     loadError = err;
   }
 

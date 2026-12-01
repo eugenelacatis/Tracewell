@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, unstable_rethrow } from "next/navigation";
 import { AppShell } from "@/components/shell";
 import { ErrorState, ScoreBadge, StatusBadge } from "@/components/states";
 import { formatCost, formatDuration, formatNumber, formatTime, prettyJSON } from "@/lib/format";
@@ -22,6 +22,7 @@ export default async function TracePage({ params, searchParams }: Props): Promis
   try {
     data = await getTrace(traceId);
   } catch (err) {
+    unstable_rethrow(err);
     if (err instanceof QueryError && err.status === 404) {
       notFound();
     }

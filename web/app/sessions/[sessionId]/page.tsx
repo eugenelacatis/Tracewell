@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, unstable_rethrow } from "next/navigation";
 import { AppShell } from "@/components/shell";
 import { ErrorState, StatusBadge } from "@/components/states";
 import { formatCost, formatDuration, formatNumber, formatTime } from "@/lib/format";
@@ -17,6 +17,7 @@ export default async function SessionDetailPage({ params }: Props): Promise<Reac
   try {
     data = await getSession(decodedId);
   } catch (err) {
+    unstable_rethrow(err);
     if (err instanceof QueryError && err.status === 404) {
       notFound();
     }

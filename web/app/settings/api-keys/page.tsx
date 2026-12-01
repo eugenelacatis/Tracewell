@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { unstable_rethrow } from "next/navigation";
 import { APIKeysManager } from "@/components/api-keys-manager";
 import { AppShell } from "@/components/shell";
 import { ErrorState } from "@/components/states";
@@ -16,6 +17,7 @@ export default async function APIKeysPage(): Promise<ReactNode> {
       const res = await listAPIKeys(auth.activeProject.id);
       keys = res.apiKeys;
     } catch (err) {
+      unstable_rethrow(err);
       loadError = err;
     }
   }
