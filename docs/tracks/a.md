@@ -64,6 +64,9 @@ Status: Round 2 merged in PRs #10 and #11. Gateway verification runs once `d/rou
 
 Branch: `a/round-3` (starts after the Round 2 integration check passes on `main`)
 
+Dates: PR open Thu Dec 3, merged by the Fri Dec 4 code freeze, EKS rehearsal Sat Dec 5 (schedule in
+`docs/PLAN.md`).
+
 Note: `writer-svc` already writes `tracewell.ingest_batches` (`sdk_instance_id`, `batch_seq`,
 `trace_count`, `span_count`), so gap detection needs no writer schema change. Track D's
 `GET /v1/integrity` reads `ingest_batches FINAL` directly.

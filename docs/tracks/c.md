@@ -65,6 +65,9 @@ Status: Round 2 merged in PR #13.
 
 Branch: `c/round-3` (starts after the Round 2 integration check passes on `main`)
 
+Dates: PR open Thu Dec 3, merged by the Fri Dec 4 code freeze, EKS rehearsal Sat Dec 5 (schedule in
+`docs/PLAN.md`).
+
 ### Build
 
 1. **Pre-bake Detoxify weights in Docker** (`workers/evals/Dockerfile`)

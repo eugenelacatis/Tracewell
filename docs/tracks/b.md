@@ -76,6 +76,9 @@ Status: Round 2 merged in PR #12.
 
 Branch: `b/round-3` (starts after the Round 2 integration check passes on `main`)
 
+Dates: PR open Thu Dec 3, merged by the Fri Dec 4 code freeze, EKS rehearsal Sat Dec 5 (schedule in
+`docs/PLAN.md`).
+
 ### Round 2 follow-ups first
 - `.github/workflows/ci.yml`: add an `sdk-ts` job (`npm ci && npm run lint && npm test` in `sdk/ts`)
   and remove `continue-on-error` on `workers/evals` `ruff` (fixed in PR #13).
@@ -111,10 +114,11 @@ Branch: `b/round-3` (starts after the Round 2 integration check passes on `main`
      (`minReplicas: 2, maxReplicas: 6`, 60% CPU).
 
 4. **Multi-tenant seed, k6 load test, and chaos script** (`deploy/migrations/postgres/003_loadtest_tenants.sql`, `loadtest/k6.js`, `deploy/scripts/chaos-demo.sh`)
-   - `003_loadtest_tenants.sql` (copied from `docs/contracts/postgres_round3.sql` if added, or inline
-     seed): 12 load-test projects and keys (`tw_load_01`..`12`). Because `traces.raw` keys by
-     `project_id`, one key hits only 1 of 6 partitions; 12 keys spread load across all 6 partitions so
-     HPA replicas all do work.
+   - `003_loadtest_tenants.sql`: copy `docs/contracts/postgres_round3.sql` unchanged, same as
+     `002_round2.sql`. It seeds `org_load` with 12 projects (`proj_load_61`..`72`) and keys
+     (`tw_load_61`..`72`). `traces.raw` keys by `project_id`, so one project only lands on 1 of 6
+     partitions. These 12 IDs hash to exactly 2 projects per partition (`01`..`12` would leave
+     partition 3 empty), so every `evals` replica gets work.
    - `loadtest/k6.js`: `fanout_load` scenario across the 12 keys plus a `noisy_neighbor` scenario
      flooding `tw_demo_otherkey` (`429` expected) while timing `tw_dev_localkey` (`<100ms` p95).
    - `deploy/scripts/chaos-demo.sh`: sends 500 tagged traces while deleting 1 Kafka broker pod, 1

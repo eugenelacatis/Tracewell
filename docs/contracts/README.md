@@ -9,6 +9,7 @@ Changing one means a PR reviewed by every track it touches, same as `proto/`.
 | `clickhouse.sql` | Trace, span, eval and batch tables (writer writes, query reads) |
 | `postgres.sql` | Orgs, projects, API keys, alert rules/events, plus the dev seed |
 | `postgres_round2.sql` | Users, memberships, alert-rule soft delete, second demo tenant (round 2) |
+| `postgres_round3.sql` | 12 load-test projects and API keys, 2 per `traces.raw` partition (round 3) |
 | `clickhouse_cluster.sql` | The same tables on the 2x2 cluster: replicated local tables + Distributed (round 2) |
 | `http.md` | Ingest (HTTP + gRPC) and query APIs, auth, sessions, rate limits, health endpoints |
 | this file | Generated code, Kafka, env vars, ports, Docker build layout, gateway, Redis keys, metrics, evaluators |

@@ -53,9 +53,17 @@ Processing failures --> traces.dlq --> dlq-replay CLI
 ## Differentiation: provable completeness
 Hosted tools like Respan, LangSmith, and Helicone already cover gateways, tracing, evals, and alerts. Tracewell focuses on proving that no trace was lost under failure. Each SDK process generates a random `sdk_instance_id` and numbers batches sequentially with `batch_seq` (`1, 2, 3...`). `writer-svc` already records every stored batch in `tracewell.ingest_batches`. In Round 3, `query-svc` exposes `GET /v1/integrity` to scan `ingest_batches FINAL` for sequence gaps alongside Prometheus DLQ and lag counters, and `/integrity` in `web` surfaces sent vs. stored batches, missing sequence numbers, DLQ messages, and consumer lag during the chaos and replay demo.
 
-## Final-week staffing options (Dec 1 to Dec 6)
+## Final-week schedule (Mon Nov 30 to Mon Dec 7)
 
-Pick one mode once team availability for the final week is confirmed:
-1. Full 4-way parallel (~10 to 14h per teammate, ~20h Eugene): each owner builds Round 3 of their track (`a.md`, `b.md`, `c.md`, `d.md`) plus one ADR and their section of the report. Freeze code Friday Dec 4, deploy to EKS, and record the backup video Saturday Dec 5.
-2. Light teammates (~5h each for A/B/C, ~28h Eugene): Lucas builds standalone `cmd/dlq-replay` plus the write-path ADR and report section; Robbie adds GHCR CI image builds and `003_loadtest_tenants.sql` plus the infra ADR and report section; Rosnita pre-bakes `Detoxify` in `workers/evals/Dockerfile` and adds `ALERTER_WEB_URL` plus the evals report section and slide draft; Eugene handles Track D, EKS bring-up, HPA, `k6`, chaos script, and video recording.
-3. Solo fallback (~36 to 40h Eugene): Eugene ships critical-path code in sequence (Track D R2, Round 2 integration, `evals` image + `dlq-replay` + `k6`/chaos/HPA, then EKS deploy and Saturday video), and hands live EKS metrics and screenshots to teammates Saturday morning to write the report and slides.
+We're running the full 4-way split: each owner builds Round 3 of their own track (`a.md`, `b.md`, `c.md`, `d.md`), writes their ADR, and writes their section of `docs/REPORT.md`. Round 3 PRs open Thursday night, code freezes Friday Dec 4, and Saturday is for EKS and the backup video.
+
+| Day | Milestone | A (Lucas) | B (Robbie) | C (Rosnita) | D (Eugene) |
+|---|---|---|---|---|---|
+| Mon Nov 30 | Merge PR #14 and PR #15 | Review #14/#15 | Review #14/#15 | Review #14/#15 | Merge #14/#15, run the Round 2 integration check |
+| Tue Dec 1 to Thu Dec 3 | Round 3 build, PRs open Thu night | `cmd/dlq-replay` (`inspect`, `replay`, `inject-demo-gap`), Envoy HTTP/gRPC SDK check, ADR `003` | GHCR `linux/amd64` CI, `sdk-ts` job, blocking `evals` ruff, `deploy/eks/`, `values-eks.yaml`, `evals` `1536Mi`, HPA, `003_loadtest_tenants.sql`, `loadtest/k6.js`, `chaos-demo.sh` | Pre-baked `Detoxify` in `workers/evals/Dockerfile`, `ALERTER_WEB_URL` in `services/alerter`, partition rebalance check | `GET /v1/integrity` in `services/query`, `/integrity` page in `web` |
+| Fri Dec 4 | Code freeze and merge | Merge `a/round-3`, write the write-path report section | Merge `b/round-3`, write ADRs `001`/`002`/`004` and the infra report section | Merge `c/round-3`, write the evals/alerter report section and slide draft | Merge `d/round-3`, run the full Round 3 integration on `kind` |
+| Sat Dec 5 | EKS bring-up and backup video | Rehearse beats 1 and 5 on EKS | Bring up EKS (`deploy/eks/up.sh`), check `k6`, HPA, and `chaos-demo.sh` | Check the Slack deep link and the 6-partition eval rebalance on EKS | Record the 8-minute backup video on EKS, finish the report and slides |
+| Sun Dec 6 | Rehearsal | Dry run | Dry run | Dry run | Dry run, check EKS cost and health |
+| Mon Dec 7 | Presentation and teardown | Present | Present, run `deploy/eks/down.sh` right after class | Present | Present |
+
+The 12 load-test tenants for beat 3 are pinned in `docs/contracts/postgres_round3.sql`, so Track B's migration and `k6` script and anyone else testing against them use the same keys.

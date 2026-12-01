@@ -71,6 +71,9 @@ check on `main` before any track starts Round 3 code.
 
 Branch: `d/round-3` (starts after the Round 2 integration check passes on `main`)
 
+Dates: PR open Thu Dec 3, merged by the Fri Dec 4 code freeze, EKS rehearsal Sat Dec 5 (schedule in
+`docs/PLAN.md`).
+
 ### Build
 
 1. **Completeness endpoint** (`services/query`)
