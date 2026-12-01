@@ -165,15 +165,9 @@ type committer interface {
 
 // replayBatch republishes each DeadLetter's payload to its source topic under the dead letter's
 // own key, which every producer of traces.dlq sets to the original message's key (project_id).
-//
-// A record that replayable rejects is skipped, not republished. writer-svc, the alerter and the
-// eval workers would each dead-letter it again, so every run would multiply it. It stays in
-// traces.dlq, where inspect still shows it, but its offset is committed so it doesn't count as
-// waiting and doesn't hold back later runs.
-//
-// Offsets, skipped ones included, are committed only after every republished record is acked, so a
-// crash in between means a rerun replays them again, which dedupes in ClickHouse. A line per
-// record is printed once the commit succeeds.
+// Records replayable rejects are skipped (see the package comment). Offsets, skipped ones included,
+// are committed only after every republished record is acked; a line per record is printed after
+// the commit.
 func replayBatch(ctx context.Context, p producer, c committer, recs []*kgo.Record, out io.Writer) (replayed, skipped int, err error) {
 	var offsets kadm.Offsets
 	var republish []*kgo.Record
@@ -216,7 +210,7 @@ func replayable(r *kgo.Record) (*kgo.Record, error) {
 	}
 	var err error
 	switch dl.SourceTopic {
-	case pipeline.TopicTraces:
+	case topicRaw:
 		var b tracewellv1.IngestBatch
 		if err = proto.Unmarshal(dl.Payload, &b); err == nil {
 			_, err = rows.FromIngestBatch(&b, 0, 0)
@@ -324,7 +318,7 @@ func describe(r *kgo.Record) string {
 
 func injectDemoGap(ctx context.Context, p producer, projectID string, out io.Writer) error {
 	instance := randomHex(16)
-	raw, dead, err := demoGap(projectID, instance, time.Now())
+	raw, dead, err := demoGap(projectID, instance)
 	if err != nil {
 		return err
 	}
@@ -346,9 +340,10 @@ func injectDemoGap(ctx context.Context, p producer, projectID string, out io.Wri
 // demoGap builds batches 1..5 for one SDK instance, one trace each, the way ingest-svc would
 // publish them. Batch 3 is wrapped in a DeadLetter instead, as if the writer had given up on it.
 // It never sat in traces.raw, so its partition and offset are -1.
-func demoGap(projectID, instance string, now time.Time) (raw []*kgo.Record, dead *kgo.Record, err error) {
+func demoGap(projectID, instance string) (raw []*kgo.Record, dead *kgo.Record, err error) {
+	now := time.Now()
+	start := now.Add(-time.Second)
 	for seq := uint64(1); seq <= 5; seq++ {
-		start := now.Add(-time.Second)
 		traceID := randomHex(16)
 		b := &tracewellv1.IngestBatch{
 			IdempotencyKey: fmt.Sprintf("%s:%d", instance, seq),
