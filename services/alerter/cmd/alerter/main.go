@@ -30,6 +30,7 @@ func main() {
 	groupID := getEnv("ALERTER_KAFKA_GROUP_ID", "alerter")
 	topic := getEnv("ALERTER_TOPIC", "traces.raw")
 	postgresDSN := getEnv("ALERTER_POSTGRES_DSN", "postgres://tracewell:tracewell@postgres:5432/tracewell?sslmode=disable")
+	webURL := getEnv("ALERTER_WEB_URL", "http://localhost:3000")
 	reloadInterval := 30 * time.Second
 
 	logger.Info("starting alerter service",
@@ -37,6 +38,7 @@ func main() {
 		"kafka_brokers", kafkaBrokersRaw,
 		"group_id", groupID,
 		"topic", topic,
+		"web_url", webURL,
 	)
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -52,6 +54,7 @@ func main() {
 
 	// 2. Initialize Dispatcher & Engine
 	dispatcher := delivery.NewChannelDispatcher(logger, nil)
+	dispatcher.SetWebURL(webURL)
 	alertEngine := engine.NewAlertEngine(pgStore, dispatcher, logger, time.Now)
 
 	// 3. Initial rule load
