@@ -50,8 +50,8 @@ The alerter supports three project-scoped metrics evaluated over a sliding windo
 
 3. **`slack`**:
    - HTTP POST JSON payload `{"text": ...}` to incoming Slack webhook URL (`rule.Target`).
-   - The message names the rule, project ID, current value, threshold, and window, and includes a direct link to the trace view:
-     `http://localhost:3000/traces?from=<RFC3339>&to=<RFC3339>`
+   - The message names the rule, project ID, current value, threshold, and window, and includes a direct link to the trace view built from `ALERTER_WEB_URL`:
+     `<ALERTER_WEB_URL>/traces?from=<RFC3339>&to=<RFC3339>` (defaults to `http://localhost:3000`; trailing `/` is stripped automatically).
 
 ### Retries & Durability
 - HTTP deliveries (`webhook`, `slack`) retry up to 3 times with exponential backoff (100ms, 200ms, 400ms).
@@ -77,6 +77,7 @@ The alerter supports three project-scoped metrics evaluated over a sliding windo
 | `ALERTER_KAFKA_GROUP_ID` | `alerter` | Kafka consumer group ID |
 | `ALERTER_TOPIC` | `traces.raw` | Topic containing raw trace batches |
 | `ALERTER_POSTGRES_DSN` | `postgres://tracewell:tracewell@postgres:5432/tracewell?sslmode=disable` | Postgres DSN for rules and events |
+| `ALERTER_WEB_URL` | `http://localhost:3000` | Base dashboard URL used for Slack trace deep links (trailing `/` stripped; set to the AWS NLB URL on EKS) |
 
 ## Development & Verification
 
