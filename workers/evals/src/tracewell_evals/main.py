@@ -89,7 +89,16 @@ def main() -> None:
         "enable.auto.commit": False,
     }
     consumer = Consumer(consumer_conf)
-    consumer.subscribe([raw_topic])
+
+    def on_assign(_consumer: Any, partitions: list[Any]) -> None:
+        assigned = [f"{p.topic}:{p.partition}" for p in partitions]
+        logger.info("Kafka partitions assigned: %s", assigned)
+
+    def on_revoke(_consumer: Any, partitions: list[Any]) -> None:
+        revoked = [f"{p.topic}:{p.partition}" for p in partitions]
+        logger.info("Kafka partitions revoked: %s", revoked)
+
+    consumer.subscribe([raw_topic], on_assign=on_assign, on_revoke=on_revoke)
 
     # Kafka producer configuration with idempotence and acks=all
     producer_conf = {
