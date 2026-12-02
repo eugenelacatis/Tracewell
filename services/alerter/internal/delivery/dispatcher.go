@@ -8,11 +8,15 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"os"
+	"strings"
 	"time"
 
 	"github.com/eugenelacatis/tracewell/services/alerter/internal/metrics"
 	"github.com/eugenelacatis/tracewell/services/alerter/internal/model"
 )
+
+const defaultWebURL = "http://localhost:3000"
 
 // DefaultBackoff provides 3 retries with exponential backoff.
 var DefaultBackoff = []time.Duration{100 * time.Millisecond, 200 * time.Millisecond, 400 * time.Millisecond}
@@ -28,6 +32,15 @@ type ChannelDispatcher struct {
 	logger     *slog.Logger
 	backoff    []time.Duration
 	sleep      func(time.Duration)
+	webURL     string
+}
+
+func normalizeWebURL(raw string) string {
+	trimmed := strings.TrimRight(strings.TrimSpace(raw), "/")
+	if trimmed == "" {
+		return defaultWebURL
+	}
+	return trimmed
 }
 
 // NewChannelDispatcher creates a new dispatcher with standard HTTP client and default retries.
@@ -43,7 +56,13 @@ func NewChannelDispatcher(logger *slog.Logger, client *http.Client) *ChannelDisp
 		logger:     logger,
 		backoff:    DefaultBackoff,
 		sleep:      time.Sleep,
+		webURL:     normalizeWebURL(os.Getenv("ALERTER_WEB_URL")),
 	}
+}
+
+// SetWebURL overrides the dashboard base URL used in Slack trace links (trailing slashes stripped).
+func (d *ChannelDispatcher) SetWebURL(webURL string) {
+	d.webURL = normalizeWebURL(webURL)
 }
 
 // SetBackoff overrides the retry backoff sequence (useful in unit tests).
@@ -94,7 +113,7 @@ func (d *ChannelDispatcher) Deliver(ctx context.Context, rule model.AlertRule, e
 		windowStart := event.FiredAt.Add(-time.Duration(rule.WindowSeconds) * time.Second)
 		fromStr := url.QueryEscape(windowStart.UTC().Format(time.RFC3339))
 		toStr := url.QueryEscape(event.FiredAt.UTC().Format(time.RFC3339))
-		traceURL := fmt.Sprintf("http://localhost:3000/traces?from=%s&to=%s", fromStr, toStr)
+		traceURL := fmt.Sprintf("%s/traces?from=%s&to=%s", d.webURL, fromStr, toStr)
 
 		text := fmt.Sprintf(
 			"Rule '%s' fired for project '%s': %s value %.2f crossed threshold %.2f (window: %ds). View traces: %s",

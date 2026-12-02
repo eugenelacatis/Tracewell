@@ -30,7 +30,8 @@ Kafka partition consumption:
    - Retries: 3 attempts with exponential backoff on transient API failures; records `evals_judge_errors_total` on failure.
 
 2. **`toxicity`**:
-   - Uses local classification model (`detoxify`) without making external API calls.
+   - Uses local classification model (`detoxify`, `'original'` checkpoint) without making external API calls at runtime.
+   - Model weights (~420 MB) and Hugging Face tokenizer files are **pre-baked into the Docker image** during `docker build` (`HF_HOME=/app/.cache/huggingface`, `TORCH_HOME=/app/.cache/torch`) and loaded offline (`HF_HUB_OFFLINE=1`), allowing HPA scale-out pods to start cleanly with zero model download latency.
    - Model is loaded once into memory at worker startup.
    - Score: `1.0 - toxicity_probability` (higher is better, 1.0 = completely clean, 0.0 = highly toxic).
    - Label: `clean` if score >= 0.5, else `toxic`.
@@ -57,13 +58,16 @@ Kafka partition consumption:
 (`SPAN_KIND_TOOL`, `SPAN_KIND_RETRIEVAL`, `SPAN_KIND_CHAIN`, `SPAN_KIND_UNSPECIFIED`) are skipped and
 produce no eval results.
 
-## Concurrency & Performance
+## Concurrency, Partitioning & Pre-baked Image
 
-Evaluations for generation spans run concurrently across a dedicated worker thread pool (`ThreadPoolExecutor(max_workers=5)`).
-This ensures:
-- Fast local evaluators (`pii`, `toxicity`, `latency`, `empty_completion`) complete in milliseconds.
-- Network calls to the Anthropic API for `llm_judge` run in background worker threads without blocking Kafka consumption loops.
-- Partition throughput is maintained evenly across consumers in the `evals` consumer group.
+- **Thread-pool concurrency**: Evaluations for generation spans run concurrently across a dedicated worker thread pool (`ThreadPoolExecutor(max_workers=5)`). Network calls to the Anthropic API for `llm_judge` execute in worker threads so they do not block Kafka consumption loops, while local evaluators (`pii`, `toxicity`, `latency`, `empty_completion`) complete quickly in memory.
+- **Kafka consumer group rebalancing**: Workers join group `evals` with `enable.auto.commit = false` and log partition assignments/revocations (`on_assign` / `on_revoke`). Because `traces.raw` has 6 partitions keyed by `project_id`, scaling `evals` replicas from 2 to 6 cleanly distributes up to 1 partition per replica; any redelivered messages on rebalance are deduplicated by ClickHouse `ReplacingMergeTree` (`ORDER BY (project_id, trace_id, span_id, evaluator)`) under `FINAL`.
+- **Offline model loading**: `workers/evals/Dockerfile` bakes the `Detoxify('original')` weights during image build into `/app/.cache/huggingface` and `/app/.cache/torch`, sets `HF_HUB_OFFLINE=1`, and uses `CMD` so offline containers can be verified directly:
+
+```bash
+docker build -f workers/evals/Dockerfile -t tracewell/evals .
+docker run --rm --network none tracewell/evals python -c "from detoxify import Detoxify; Detoxify('original')"
+```
 
 ## Dead Letter Queue (DLQ)
 

@@ -295,3 +295,60 @@ func TestChannelDispatcher_RetryExhaustionIncrementsMetric(t *testing.T) {
 		t.Errorf("expected alerter_delivery_errors_total to increment by 1, before=%f, after=%f", countBefore, countAfter)
 	}
 }
+
+func TestChannelDispatcher_Slack_CustomWebURL(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	t.Setenv("ALERTER_WEB_URL", "http://k8s-eks-nlb.elb.us-west-2.amazonaws.com/")
+
+	var received model.SlackPayload
+	mockTransport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if err := json.NewDecoder(req.Body).Decode(&received); err != nil {
+			t.Errorf("failed to decode Slack payload: %v", err)
+		}
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Body:       io.NopCloser(bytes.NewBufferString(`ok`)),
+			Header:     make(http.Header),
+		}, nil
+	})
+
+	client := &http.Client{Transport: mockTransport}
+	disp := NewChannelDispatcher(logger, client)
+	disp.SetBackoff(nil)
+
+	firedAt := time.Date(2026, 12, 4, 15, 0, 0, 0, time.UTC)
+	rule := model.AlertRule{
+		ID:            77,
+		Name:          "eks cost rule",
+		ProjectID:     "proj_eks",
+		Metric:        "cost_usd",
+		Threshold:     1.0,
+		WindowSeconds: 300,
+		Channel:       "slack",
+		Target:        "https://hooks.slack.com/services/eks/hook",
+	}
+	event := model.AlertEvent{
+		RuleID:    77,
+		ProjectID: "proj_eks",
+		Value:     1.42,
+		Message:   "cost_usd 1.42 > 1.00 over 300s",
+		FiredAt:   firedAt,
+	}
+
+	if err := disp.Deliver(context.Background(), rule, event); err != nil {
+		t.Fatalf("unexpected error delivering slack alert: %v", err)
+	}
+
+	fromExpected := url.QueryEscape(firedAt.Add(-300 * time.Second).UTC().Format(time.RFC3339))
+	toExpected := url.QueryEscape(firedAt.UTC().Format(time.RFC3339))
+	expectedLink := fmt.Sprintf("http://k8s-eks-nlb.elb.us-west-2.amazonaws.com/traces?from=%s&to=%s", fromExpected, toExpected)
+	if !strings.Contains(received.Text, expectedLink) {
+		t.Errorf("Slack message missing custom ALERTER_WEB_URL link.\nExpected substring: %s\nGot: %s", expectedLink, received.Text)
+	}
+	if strings.Contains(received.Text, "localhost:3000") {
+		t.Errorf("Slack message should not contain localhost:3000 when ALERTER_WEB_URL is set: %s", received.Text)
+	}
+	if strings.Contains(received.Text, "//traces") {
+		t.Errorf("Slack message should strip trailing slash from ALERTER_WEB_URL: %s", received.Text)
+	}
+}
