@@ -43,6 +43,7 @@ services:
       QUERY_CLICKHOUSE_DSN: "{{ .Values.global.clickhouseDsn }}"
       QUERY_POSTGRES_DSN: "{{ .Values.global.postgresDsn }}"
       QUERY_REDIS_ADDR: "{{ .Values.global.redisAddr }}"
+      QUERY_PROMETHEUS_URL: http://prometheus:9090
     resources: { requests: { cpu: 50m, memory: 64Mi }, limits: { memory: 256Mi } }
   alerter:
     image: tracewell/alerter
@@ -51,6 +52,8 @@ services:
       ALERTER_HTTP_ADDR: ":8083"
       ALERTER_KAFKA_BROKERS: "{{ .Values.global.kafkaBrokers }}"
       ALERTER_POSTGRES_DSN: "{{ .Values.global.postgresDsn }}"
+      # Base URL of the dashboard in Slack links: web's kind NodePort. values-eks.yaml overrides it.
+      ALERTER_WEB_URL: http://localhost:3000
     resources: { requests: { cpu: 50m, memory: 64Mi }, limits: { memory: 256Mi } }
   evals:
     image: tracewell/evals
