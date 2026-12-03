@@ -130,12 +130,14 @@ func (c *memCache) Set(_ context.Context, key string, body []byte, _ time.Durati
 }
 
 type fakeStore struct {
-	traces      []model.Trace // newest first
-	sessions    []model.Session
-	evals       []model.EvaluatorSummary
-	lastList    store.ListParams
-	lastMetrics store.MetricsParams
-	metricsHits int
+	traces        []model.Trace // newest first
+	sessions      []model.Session
+	evals         []model.EvaluatorSummary
+	integrity     model.IntegrityResponse
+	integrityHits int
+	lastList      store.ListParams
+	lastMetrics   store.MetricsParams
+	metricsHits   int
 }
 
 func (f *fakeStore) ListTraces(_ context.Context, p store.ListParams) ([]model.Trace, error) {
@@ -215,6 +217,11 @@ func (f *fakeStore) GetEvalsSummary(_ context.Context, _ store.EvalsSummaryParam
 		return []model.EvaluatorSummary{}, nil
 	}
 	return f.evals, nil
+}
+
+func (f *fakeStore) GetIntegrity(_ context.Context, _ string) (model.IntegrityResponse, error) {
+	f.integrityHits++
+	return f.integrity, nil
 }
 
 type fakeMeta struct {
@@ -432,6 +439,7 @@ func (m *fakeMeta) ListAlertEvents(_ context.Context, q store.AlertEventParams) 
 }
 
 type testRig struct {
+	srv      *Server
 	handler  http.Handler
 	store    *fakeStore
 	meta     *fakeMeta
@@ -455,7 +463,7 @@ func newRig(t *testing.T, fs *fakeStore) *testRig {
 		Logger:   slog.New(slog.NewJSONHandler(io.Discard, nil)),
 		Now:      func() time.Time { return time.Date(2026, 10, 26, 18, 0, 0, 0, time.UTC) },
 	}
-	return &testRig{handler: s.Handler(), store: fs, meta: fm, keys: fk, sessions: sess, cache: mc}
+	return &testRig{srv: s, handler: s.Handler(), store: fs, meta: fm, keys: fk, sessions: sess, cache: mc}
 }
 
 func newTestServer(fs *fakeStore) http.Handler {
@@ -841,5 +849,69 @@ func TestRedisCacheHitIsolationAndFailOpen(t *testing.T) {
 	if recDown.Code != http.StatusOK || recDown.Header().Get("X-Cache") != "MISS" || rig.store.metricsHits != 3 {
 		t.Fatalf("redis fail-open broken: status=%d X-Cache=%q hits=%d",
 			recDown.Code, recDown.Header().Get("X-Cache"), rig.store.metricsHits)
+	}
+}
+
+type fakeProm struct {
+	dlq *int64
+	lag *model.ConsumerLag
+}
+
+func (p fakeProm) IntegrityMetrics(_ context.Context) (*int64, *model.ConsumerLag) {
+	return p.dlq, p.lag
+}
+
+func TestIntegrityEndpointUncachedAndPromFailOpen(t *testing.T) {
+	st := &fakeStore{
+		integrity: model.IntegrityResponse{
+			Summary: model.IntegritySummary{
+				SDKInstances:    1,
+				ExpectedBatches: 5,
+				StoredBatches:   4,
+				OpenGaps:        1,
+				StoredTraces:    40,
+			},
+			Instances: []model.IntegrityInstance{{
+				SDKInstanceID: "sdk_1",
+				MaxSeq:        5,
+				StoredBatches: 4,
+				MissingSeqs:   []uint64{3},
+				StoredTraces:  40,
+				LastSeen:      model.Time(time.Date(2026, 12, 3, 18, 0, 0, 0, time.UTC)),
+			}},
+		},
+	}
+
+	// Prometheus down (nil results) -> dlqMessages and consumerLag are JSON null.
+	rig := newRig(t, st)
+	rig.srv.Prom = fakeProm{}
+
+	rec1, body1 := do(t, rig.handler, "good", "/v1/integrity")
+	if rec1.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec1.Code)
+	}
+	if rec1.Header().Get("X-Cache") != "" {
+		t.Fatalf("/v1/integrity must not be cached, got X-Cache=%q", rec1.Header().Get("X-Cache"))
+	}
+	summary := body1["summary"].(map[string]any)
+	if summary["openGaps"].(float64) != 1 || summary["dlqMessages"] != nil || body1["consumerLag"] != nil {
+		t.Fatalf("expected openGaps=1 and null prom fields, got %v", body1)
+	}
+
+	// Second call must hit store again (never cached) and reflect updated Prometheus values.
+	dlqVal, wLag, eLag, aLag := int64(2), int64(0), int64(5), int64(0)
+	rig.srv.Prom = fakeProm{
+		dlq: &dlqVal,
+		lag: &model.ConsumerLag{Writer: &wLag, Evals: &eLag, Alerter: &aLag},
+	}
+	rec2, body2 := do(t, rig.handler, "good", "/v1/integrity")
+	if rec2.Code != http.StatusOK || st.integrityHits != 2 {
+		t.Fatalf("second call: status=%d hits=%d", rec2.Code, st.integrityHits)
+	}
+	if body2["summary"].(map[string]any)["dlqMessages"].(float64) != 2 {
+		t.Fatalf("dlqMessages = %v, want 2", body2["summary"])
+	}
+	if body2["consumerLag"].(map[string]any)["evals"].(float64) != 5 {
+		t.Fatalf("consumerLag = %v, want evals=5", body2["consumerLag"])
 	}
 }

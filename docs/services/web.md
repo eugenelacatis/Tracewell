@@ -8,12 +8,13 @@ Track D. Next.js 16 App Router (`output: "standalone"`), TypeScript strict. All 
 |---|---|
 | `GET /healthz` | Plaintext `200 ok` liveness probe for compose and Kubernetes. |
 | `/login` | Email + password sign-in (`dev@tracewell.local` / `tracewell` locally). Sets an `httpOnly` `tw_session` cookie. |
-| `/` | Overview: time-range selector (`15m`, `1h`, `6h`, `24h`), model filter, KPI totals, 4 SVG charts (trace volume, error rate, p95/p50 latency, spend), and evaluator score cards. |
+| `/` | Overview: time-range selector (`15m`, `1h`, `6h`, `24h`), model filter, KPI totals, 4 SVG charts (trace volume, error rate, p95/p50 latency, spend), and evaluator score cards. Request timestamps floor to 10s boundaries so reloads reuse the Redis cache. |
 | `/traces` | Paginated trace table (`?c=` cursor stack) with optional `?from=` and `?to=` window filtering for Slack alert deep-links. |
 | `/traces/[traceId]` | Span waterfall, generation prompt/completion/params/tokens/cost, and all 5 evaluator scores (`latency`, `empty_completion`, `llm_judge`, `toxicity`, `pii`) colored with one rule (`>= 0.5` pass, `< 0.5` fail). |
 | `/sessions` | Multi-turn conversations grouped by SDK `sessionId`. |
 | `/sessions/[sessionId]` | Session summary strip and oldest-first turn timeline linking each turn to its trace. |
 | `/alerts` | Alert rule create, edit, enable/disable, and soft-delete controls, plus fired `alert_events` history. |
+| `/integrity` | Uncached batch sequence completeness summary (active SDK instances, stored vs. expected batches, open gaps, stored traces, DLQ messages, consumer lag per group) and per-instance missing-sequence table. |
 | `/settings/api-keys` | Mint API keys (plaintext shown once with copy button), revoke keys, and create projects when the user is an org `owner`. |
 
 ## Session, tenancy, and HTTP status handling

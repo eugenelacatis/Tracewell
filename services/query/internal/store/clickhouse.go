@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"slices"
 	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2"
@@ -508,4 +509,96 @@ func (c *ClickHouse) GetEvalsSummary(ctx context.Context, p EvalsSummaryParams) 
 		out = append(out, e)
 	}
 	return out, rows.Err()
+}
+
+const (
+	maxIntegrityInstances   = 100
+	maxIntegrityMissingSeqs = 20
+)
+
+// ComputeMissingSeqs returns up to limit missing 1-based sequence numbers in [1, maxSeq]
+// that do not appear in present. The returned slice is always non-nil.
+func ComputeMissingSeqs(maxSeq uint64, present []uint64, limit int) []uint64 {
+	missing := []uint64{}
+	if maxSeq == 0 || limit <= 0 {
+		return missing
+	}
+	sorted := slices.Clone(present)
+	slices.Sort(sorted)
+
+	var expected uint64 = 1
+	for _, seq := range sorted {
+		if seq == 0 || seq > maxSeq {
+			continue
+		}
+		if seq < expected {
+			continue
+		}
+		for expected < seq && len(missing) < limit {
+			missing = append(missing, expected)
+			expected++
+		}
+		if len(missing) >= limit {
+			return missing
+		}
+		expected = seq + 1
+	}
+	for expected <= maxSeq && len(missing) < limit {
+		missing = append(missing, expected)
+		expected++
+	}
+	return missing
+}
+
+// GetIntegrity scans tracewell.ingest_batches FINAL for a project and returns sequence
+// completeness across the newest 100 SDK instances by last_seen.
+func (c *ClickHouse) GetIntegrity(ctx context.Context, projectID string) (model.IntegrityResponse, error) {
+	defer observeCH("/v1/integrity", time.Now())
+
+	rows, err := c.Conn.Query(ctx, `SELECT
+			sdk_instance_id,
+			max(batch_seq) AS max_seq,
+			count() AS stored_batches,
+			sum(trace_count) AS stored_traces,
+			max(ingested_at) AS last_seen,
+			if(max(batch_seq) > count(), groupArray(batch_seq), emptyArrayUInt64()) AS seqs
+		FROM tracewell.ingest_batches FINAL
+		WHERE project_id = ? AND sdk_instance_id != '' AND batch_seq > 0
+		GROUP BY sdk_instance_id
+		ORDER BY last_seen DESC, sdk_instance_id DESC
+		LIMIT ?`, projectID, maxIntegrityInstances)
+	if err != nil {
+		return model.IntegrityResponse{}, err
+	}
+	defer rows.Close()
+
+	instances := []model.IntegrityInstance{}
+	var summary model.IntegritySummary
+	for rows.Next() {
+		var inst model.IntegrityInstance
+		var lastSeen time.Time
+		var seqs []uint64
+		if err := rows.Scan(&inst.SDKInstanceID, &inst.MaxSeq, &inst.StoredBatches, &inst.StoredTraces, &lastSeen, &seqs); err != nil {
+			return model.IntegrityResponse{}, err
+		}
+		inst.LastSeen = model.Time(lastSeen)
+		if inst.MaxSeq > inst.StoredBatches {
+			inst.MissingSeqs = ComputeMissingSeqs(inst.MaxSeq, seqs, maxIntegrityMissingSeqs)
+			summary.OpenGaps += inst.MaxSeq - inst.StoredBatches
+		} else {
+			inst.MissingSeqs = []uint64{}
+		}
+		summary.ExpectedBatches += inst.MaxSeq
+		summary.StoredBatches += inst.StoredBatches
+		summary.StoredTraces += inst.StoredTraces
+		instances = append(instances, inst)
+	}
+	if err := rows.Err(); err != nil {
+		return model.IntegrityResponse{}, err
+	}
+	summary.SDKInstances = len(instances)
+	return model.IntegrityResponse{
+		Summary:   summary,
+		Instances: instances,
+	}, nil
 }

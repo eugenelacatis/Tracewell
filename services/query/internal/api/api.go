@@ -31,6 +31,12 @@ type Store interface {
 	GetSession(ctx context.Context, projectID, sessionID string) (model.SessionDetail, error)
 	GetMetrics(ctx context.Context, p store.MetricsParams) (model.MetricsResponse, error)
 	GetEvalsSummary(ctx context.Context, p store.EvalsSummaryParams) ([]model.EvaluatorSummary, error)
+	GetIntegrity(ctx context.Context, projectID string) (model.IntegrityResponse, error)
+}
+
+// MetricsClient queries Prometheus for live Kafka DLQ and consumer-lag counts.
+type MetricsClient interface {
+	IntegrityMetrics(ctx context.Context) (dlq *int64, lag *model.ConsumerLag)
 }
 
 // MetaStore is what the handlers need from Postgres for users, orgs, projects, API keys and alerts.
@@ -64,6 +70,7 @@ type Server struct {
 	Keys     Keys
 	Sessions auth.Sessions
 	Cache    cache.Store
+	Prom     MetricsClient
 	Ready    map[string]Pinger
 	Logger   *slog.Logger
 	Now      func() time.Time
@@ -113,6 +120,9 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("PATCH /v1/alert-rules/{id}", s.instrument("/v1/alert-rules/{id}", s.requireProject(s.patchAlertRule)))
 	mux.Handle("DELETE /v1/alert-rules/{id}", s.instrument("/v1/alert-rules/{id}", s.requireProject(s.deleteAlertRule)))
 	mux.Handle("GET /v1/alert-events", s.instrument("/v1/alert-events", s.requireProject(s.listAlertEvents)))
+
+	// Project-scoped integrity route (uncached so live chaos and DLQ replay updates appear immediately).
+	mux.Handle("GET /v1/integrity", s.instrument("/v1/integrity", s.requireProject(s.getIntegrity)))
 
 	return mux
 }
@@ -906,6 +916,25 @@ func (s *Server) listAlertEvents(w http.ResponseWriter, r *http.Request) {
 		last := resp.AlertEvents[limit-1]
 		next := EncodeCursor(Cursor{StartTime: time.Time(last.FiredAt), TraceID: last.ID})
 		resp.NextCursor = &next
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) getIntegrity(w http.ResponseWriter, r *http.Request) {
+	pid := projectFrom(r.Context())
+	resp, err := s.Store.GetIntegrity(r.Context(), pid)
+	if err != nil {
+		s.Logger.Error("get integrity failed", "project_id", pid, "err", err)
+		writeError(w, http.StatusInternalServerError, "internal", "query failed")
+		return
+	}
+	if resp.Instances == nil {
+		resp.Instances = []model.IntegrityInstance{}
+	}
+	if s.Prom != nil {
+		dlq, lag := s.Prom.IntegrityMetrics(r.Context())
+		resp.Summary.DLQMessages = dlq
+		resp.ConsumerLag = lag
 	}
 	writeJSON(w, http.StatusOK, resp)
 }

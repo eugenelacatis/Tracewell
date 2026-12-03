@@ -25,7 +25,8 @@ Track D. Read, authentication, and multi-tenant management API for the dashboard
 | `PATCH /v1/alert-rules/{id}` | project-scoped | no | Partial update re-validated against the merged rule. |
 | `DELETE /v1/alert-rules/{id}` | project-scoped | no | Soft-deletes (`deleted_at = now(), enabled = false`) so historical `alert_events` keep rule metadata. |
 | `GET /v1/alert-events` | project-scoped | no | Fired alert audit rows ordered by `(firedAt, id)` DESC, optional `ruleId`. |
-| `GET /healthz`, `/readyz`, `/metrics` | none | no | Liveness, ClickHouse + Postgres readiness, and Prometheus metrics. |
+| `GET /v1/integrity` | project-scoped | no | Batch sequence completeness from `tracewell.ingest_batches FINAL` (newest 100 SDK instances, up to 20 `missingSeqs` each) plus optional live Kafka `dlqMessages` and `consumerLag` from Prometheus. |
+| `GET /healthz`, `/readyz`, `/metrics` | none | no | Liveness, ClickHouse + Postgres + Redis readiness, and Prometheus metrics. |
 
 ## How auth, caching, and distributed SQL work
 
@@ -43,6 +44,7 @@ Every ClickHouse query reads `FINAL` with bound parameters and microsecond integ
 | `QUERY_CLICKHOUSE_DSN` | `clickhouse://tracewell:tracewell@localhost:9000/tracewell` |
 | `QUERY_POSTGRES_DSN` | `postgres://tracewell:tracewell@localhost:5432/tracewell?sslmode=disable` |
 | `QUERY_REDIS_ADDR` | `localhost:6379` |
+| `QUERY_PROMETHEUS_URL` | unset (optional; when set, `/v1/integrity` queries Prometheus with a 2s timeout and fails open to `null`) |
 
 ## Run locally
 

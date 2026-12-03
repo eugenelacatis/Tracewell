@@ -17,6 +17,7 @@ import (
 	"github.com/eugenelacatis/tracewell/services/query/internal/api"
 	"github.com/eugenelacatis/tracewell/services/query/internal/auth"
 	"github.com/eugenelacatis/tracewell/services/query/internal/cache"
+	"github.com/eugenelacatis/tracewell/services/query/internal/prom"
 	"github.com/eugenelacatis/tracewell/services/query/internal/store"
 )
 
@@ -40,6 +41,7 @@ func run(logger *slog.Logger) error {
 	chDSN := env("QUERY_CLICKHOUSE_DSN", "clickhouse://tracewell:tracewell@localhost:9000/tracewell")
 	pgDSN := env("QUERY_POSTGRES_DSN", "postgres://tracewell:tracewell@localhost:5432/tracewell?sslmode=disable")
 	redisAddr := env("QUERY_REDIS_ADDR", "localhost:6379")
+	promURL := os.Getenv("QUERY_PROMETHEUS_URL")
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
@@ -64,15 +66,22 @@ func run(logger *slog.Logger) error {
 	})
 	defer rdb.Close()
 
+	var promClient api.MetricsClient
+	if promURL != "" {
+		promClient = prom.NewClient(promURL, logger)
+	}
+
 	srv := &api.Server{
 		Store:    ch,
 		Meta:     store.Postgres{Pool: pg},
 		Keys:     auth.NewCache(auth.Postgres{Pool: pg}, 60*time.Second),
 		Sessions: &auth.RedisSessions{Client: rdb},
 		Cache:    cache.RedisStore{Client: rdb},
+		Prom:     promClient,
 		Ready: map[string]api.Pinger{
 			"clickhouse": ch.Ping,
 			"postgres":   pg.Ping,
+			"redis":      func(ctx context.Context) error { return rdb.Ping(ctx).Err() },
 		},
 		Logger: logger,
 	}
