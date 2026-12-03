@@ -282,6 +282,38 @@ type AlertEventList struct {
 	NextCursor  *string      `json:"nextCursor"`
 }
 
+// Integrity models (round 3).
+
+type IntegritySummary struct {
+	SDKInstances    int    `json:"sdkInstances"`
+	ExpectedBatches uint64 `json:"expectedBatches"`
+	StoredBatches   uint64 `json:"storedBatches"`
+	OpenGaps        uint64 `json:"openGaps"`
+	StoredTraces    uint64 `json:"storedTraces"`
+	DLQMessages     *int64 `json:"dlqMessages"`
+}
+
+type IntegrityInstance struct {
+	SDKInstanceID string   `json:"sdkInstanceId"`
+	MaxSeq        uint64   `json:"maxSeq"`
+	StoredBatches uint64   `json:"storedBatches"`
+	MissingSeqs   []uint64 `json:"missingSeqs"`
+	StoredTraces  uint64   `json:"storedTraces"`
+	LastSeen      Time     `json:"lastSeen"`
+}
+
+type ConsumerLag struct {
+	Writer  *int64 `json:"writer"`
+	Evals   *int64 `json:"evals"`
+	Alerter *int64 `json:"alerter"`
+}
+
+type IntegrityResponse struct {
+	Summary     IntegritySummary    `json:"summary"`
+	Instances   []IntegrityInstance `json:"instances"`
+	ConsumerLag *ConsumerLag        `json:"consumerLag"`
+}
+
 // Time marshals as RFC 3339 in UTC with trailing zeros trimmed ("2026-10-26T17:04:06.2Z").
 type Time time.Time
 

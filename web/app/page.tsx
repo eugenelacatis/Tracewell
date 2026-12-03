@@ -45,9 +45,10 @@ export default async function OverviewPage({
   const selectedModel = typeof sp.model === "string" ? sp.model.trim() : "";
   const cfg = RANGES[range];
 
-  const now = new Date();
-  const to = now.toISOString();
-  const from = new Date(now.getTime() - cfg.ms).toISOString();
+  // Round down to a 10s boundary so reloads within the Redis TTL share the same cache key.
+  const nowMs = Math.floor(new Date().getTime() / 10_000) * 10_000;
+  const to = new Date(nowMs).toISOString();
+  const from = new Date(nowMs - cfg.ms).toISOString();
 
   let metrics: MetricsResponse | null = null;
   let evaluators: EvaluatorSummary[] = [];

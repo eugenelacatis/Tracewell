@@ -2,6 +2,7 @@ package store
 
 import (
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -31,5 +32,20 @@ func TestBuildMetricPointsZeroFillAndLimits(t *testing.T) {
 	}
 	if _, err := BuildMetricPoints(to, from, time.Minute, nil); err == nil {
 		t.Fatal("expected error when to <= from")
+	}
+}
+
+func TestComputeMissingSeqs(t *testing.T) {
+	if got := ComputeMissingSeqs(4, []uint64{1, 2, 3, 4}, 20); len(got) != 0 || got == nil {
+		t.Fatalf("contiguous: got %#v, want empty non-nil slice", got)
+	}
+	if got := ComputeMissingSeqs(5, []uint64{5, 2, 1, 4}, 20); !slices.Equal(got, []uint64{3}) {
+		t.Fatalf("interior gap: got %v, want [3]", got)
+	}
+	if got := ComputeMissingSeqs(4, []uint64{3, 3, 4}, 20); !slices.Equal(got, []uint64{1, 2}) {
+		t.Fatalf("leading gap with duplicate: got %v, want [1 2]", got)
+	}
+	if got := ComputeMissingSeqs(100, []uint64{1, 100}, 20); len(got) != 20 || got[0] != 2 || got[19] != 21 {
+		t.Fatalf("capped at 20: got len=%d %v", len(got), got)
 	}
 }

@@ -4,13 +4,14 @@ import { logoutAction } from "@/app/actions";
 import type { AuthContext } from "@/lib/query";
 import { ProjectSwitcher } from "./project-switcher";
 
-export type NavSection = "overview" | "traces" | "sessions" | "alerts" | "api-keys";
+export type NavSection = "overview" | "traces" | "sessions" | "alerts" | "integrity" | "api-keys";
 
 const NAV_ITEMS: Array<{ key: NavSection; href: string; label: string }> = [
   { key: "overview", href: "/", label: "Overview" },
   { key: "traces", href: "/traces", label: "Traces" },
   { key: "sessions", href: "/sessions", label: "Sessions" },
   { key: "alerts", href: "/alerts", label: "Alerts" },
+  { key: "integrity", href: "/integrity", label: "Integrity" },
   { key: "api-keys", href: "/settings/api-keys", label: "API Keys" },
 ];
 

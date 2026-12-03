@@ -15,6 +15,7 @@ import type {
   APIKeyList,
   CreatedAPIKey,
   EvalsSummaryResponse,
+  IntegrityResponse,
   LoginResponse,
   MeResponse,
   MetricsResponse,
@@ -235,6 +236,10 @@ export function getEvalsSummary(params: {
   if (params.to) q.set("to", params.to);
   const qs = q.toString();
   return projectRequest<EvalsSummaryResponse>(`/v1/evals/summary${qs ? `?${qs}` : ""}`);
+}
+
+export function getIntegrity(): Promise<IntegrityResponse> {
+  return projectRequest<IntegrityResponse>("/v1/integrity");
 }
 
 export function listAlertRules(): Promise<AlertRuleList> {

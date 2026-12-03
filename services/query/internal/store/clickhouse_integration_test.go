@@ -177,3 +177,52 @@ func TestClickHouseReadPath(t *testing.T) {
 		t.Fatalf("evals summary wrong: %+v, %v", evSum, err)
 	}
 }
+
+func TestClickHouseIntegrity(t *testing.T) {
+	ch := openTest(t)
+	defer ch.Close()
+	ctx := context.Background()
+	pid := fmt.Sprintf("proj_int_%d", time.Now().UnixNano())
+	base := time.Date(2026, 12, 3, 18, 0, 0, 0, time.UTC)
+
+	insertBatch := func(project, inst string, seq uint64, traces uint32, ts time.Time) {
+		t.Helper()
+		if err := ch.Conn.Exec(ctx, `INSERT INTO tracewell.ingest_batches
+			(project_id, sdk_instance_id, batch_seq, idempotency_key, trace_count, span_count, kafka_partition, kafka_offset, ingested_at)
+			VALUES (?, ?, ?, ?, ?, ?, 0, ?, fromUnixTimestamp64Micro(?))`,
+			project, inst, seq, fmt.Sprintf("%s:%d", inst, seq), traces, traces*2, int64(seq), us(ts)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Instance A: contiguous 1..3, inserted twice so FINAL must collapse duplicates.
+	for range 2 {
+		for seq := uint64(1); seq <= 3; seq++ {
+			insertBatch(pid, "sdk_contig", seq, 10, base.Add(time.Duration(seq)*time.Second))
+		}
+	}
+	// Instance B: interior gap at 3 (has 1, 2, 4, 5), newer last_seen so it orders first.
+	for _, seq := range []uint64{1, 2, 4, 5} {
+		insertBatch(pid, "sdk_gap", seq, 5, base.Add(time.Minute+time.Duration(seq)*time.Second))
+	}
+	// Another project must be excluded.
+	insertBatch("proj_other", "sdk_other", 10, 1, base.Add(2*time.Minute))
+
+	got, err := ch.GetIntegrity(ctx, pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Summary.SDKInstances != 2 || got.Summary.ExpectedBatches != 8 || got.Summary.StoredBatches != 7 ||
+		got.Summary.OpenGaps != 1 || got.Summary.StoredTraces != 50 {
+		t.Fatalf("unexpected summary: %+v", got.Summary)
+	}
+	if len(got.Instances) != 2 || got.Instances[0].SDKInstanceID != "sdk_gap" || got.Instances[1].SDKInstanceID != "sdk_contig" {
+		t.Fatalf("unexpected instance order: %+v", got.Instances)
+	}
+	if len(got.Instances[0].MissingSeqs) != 1 || got.Instances[0].MissingSeqs[0] != 3 {
+		t.Fatalf("gap instance missingSeqs = %v, want [3]", got.Instances[0].MissingSeqs)
+	}
+	if len(got.Instances[1].MissingSeqs) != 0 || got.Instances[1].StoredBatches != 3 {
+		t.Fatalf("contiguous instance wrong (duplicate not collapsed?): %+v", got.Instances[1])
+	}
+}

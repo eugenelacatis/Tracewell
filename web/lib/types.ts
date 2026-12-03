@@ -199,3 +199,33 @@ export interface CreatedAPIKey {
   keyPrefix: string;
   key: string;
 }
+
+export interface IntegritySummary {
+  sdkInstances: number;
+  expectedBatches: number;
+  storedBatches: number;
+  openGaps: number;
+  storedTraces: number;
+  dlqMessages: number | null;
+}
+
+export interface IntegrityInstance {
+  sdkInstanceId: string;
+  maxSeq: number;
+  storedBatches: number;
+  missingSeqs: number[];
+  storedTraces: number;
+  lastSeen: string;
+}
+
+export interface ConsumerLag {
+  writer: number | null;
+  evals: number | null;
+  alerter: number | null;
+}
+
+export interface IntegrityResponse {
+  summary: IntegritySummary;
+  instances: IntegrityInstance[];
+  consumerLag: ConsumerLag | null;
+}
