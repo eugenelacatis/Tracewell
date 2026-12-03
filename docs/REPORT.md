@@ -34,13 +34,62 @@ To separate Tracewell from standard observability clones, we focused on provable
 
 ## 2. Write Path & Provable Completeness (Track A)
 
-*(Placeholder — Track A section.)*
+Track A owns the Python and TypeScript SDKs (`sdk/python/`, `sdk/ts/`), the ingestion service (`services/ingest/`), the ClickHouse writer (`services/writer/`), and the DLQ replay CLI (`services/writer/cmd/dlq-replay/`). The full rationale lives in [ADR 003](adr/003-at-least-once-and-completeness.md).
+
+### 2.1 SDK Batching & Sequence Numbers
+
+Both SDKs send each trace once, when it ends, bundled with all of its spans. On process startup, an SDK generates a random UUID4 `sdk_instance_id` and numbers every outgoing `IngestBatch` sequentially starting at 1 (`batch_seq`), setting `idempotency_key` to `<sdk_instance_id>:<batch_seq>`. The Python SDK talks HTTP (`POST /v1/ingest`), while `@tracewell/sdk` supports both HTTP and HTTP/2 gRPC (`tracewell.v1.IngestService/Ingest`).
+
+On network errors, `429` (honoring `Retry-After`), or `5xx`, the SDK retries up to 6 times over about 15 seconds with jittered backoff, resending the exact same `idempotency_key` and `batch_seq`. On `413 payload_too_large` (or gRPC `RESOURCE_EXHAUSTED` with no `retry-after` trailer), the SDK splits future batches instead of retrying.
+
+### 2.2 Ingestion & Fail-Open Rate Limiting (`services/ingest`)
+
+`ingest-svc` exposes HTTP on port 8081 and gRPC on port 9091, sharing one `internal/ingest` pipeline so both transports enforce identical rules:
+
+1. Authenticate `Authorization: Bearer <api key>` against SHA-256 hashes in Postgres `api_keys` (cached in memory for 60 seconds). `ingest-svc` overwrites `project_id` on the batch and every trace from the key's row, never trusting client input.
+2. Enforce a fixed 1-second per-project rate limit in Redis (`rl:ingest:<project_id>:<unix second>`, default 200 req/s) using `INCR` + `EXPIRE 2s`. If Redis is unreachable (200 ms dial, 100 ms read/write), `ingest-svc` fails open, increments `ingest_rate_limit_errors_total`, and accepts the batch so a cache outage never drops customer traces. Redis is excluded from `ingest-svc`'s `/readyz` check for the same reason.
+3. Produce binary protobuf `IngestBatch` records to Kafka `traces.raw` keyed by `project_id` with `acks=all` and an idempotent producer, returning `202 Accepted` only after all in-sync replicas confirm durability.
+
+### 2.3 Durable ClickHouse Writer & `dlq-replay` (`services/writer`)
+
+`writer-svc` consumes `traces.raw` and `evals.results` under consumer group `writer` with auto-commit disabled. It buffers up to 500 rows or 1 second, computes trace rollups (`status`, `span_count`, `total_tokens`, `cost_usd`) from each trace's spans, and flushes tables in strict order: `spans`, `traces`, `evals`, and finally `ingest_batches`. Writing `ingest_batches` last means a receipt row only exists once the entire batch is stored.
+
+On the 2x2 ClickHouse cluster, `writer-svc` sets `distributed_foreground_insert = 1` so every `INSERT` waits until the target shard persists the block before offsets commit. Failed flushes retry after 2s and 5s (3 attempts total, ~7s window covering a ~3s ClickHouse restart or replica failover). If all 3 attempts fail, or if a message cannot decode, `writer-svc` wraps the payload in a `DeadLetter` protobuf, produces it to `traces.dlq` with its original key, and commits the source offset only after the DLQ write succeeds.
+
+Because every ClickHouse table uses `ReplacingMergeTree(ingested_at)` keyed on message IDs, retries after a crash or replay never double-count under `FINAL`. `dlq-replay` (`inspect`, `replay`, `inject-demo-gap`, shipped inside the `writer` image) lets operators inspect `traces.dlq` without committing, inject a deterministic missing `batch_seq = 3` gap for testing, and republish dead-lettered payloads under consumer group `dlq-replayer` so `/v1/integrity` drops back to 0 open gaps and 0 DLQ messages.
 
 ---
 
 ## 3. Infrastructure, Replication, Sharding & HPA (Track B)
 
-*(Placeholder — Track B section.)*
+Track B owns local Docker Compose (`docker-compose.yml`), the `kind` and AWS EKS Kubernetes deployments (`deploy/`), CI/CD image builds (`.github/workflows/`), Prometheus and Grafana monitoring (`deploy/monitoring/`), `k6` load testing (`loadtest/k6.js`), and chaos validation (`deploy/scripts/chaos-demo.sh`). Design decisions are detailed in [ADR 001](adr/001-kafka-event-backbone.md), [ADR 002](adr/002-clickhouse-sharded-storage.md), and [ADR 004](adr/004-self-hosted-operators-on-eks.md).
+
+### 3.1 Local vs. Cluster Topology
+
+| Component | Docker Compose | Kubernetes (`kind` & AWS EKS) |
+|---|---|---|
+| Kafka | 1 broker, RF=1 | Strimzi KRaft 1.3.1, 3 brokers, RF=3, `min.insync.replicas=2` |
+| ClickHouse | 1 node (`ReplacingMergeTree`) | Altinity operator, 2 shards x 2 replicas + 3 Keeper nodes (`ReplicatedReplacingMergeTree` + `Distributed`) |
+| Postgres & Redis | Single containers + `migrate` job | Single pods + Helm `post-install`/`post-upgrade` migration job |
+| Apps & Gateway | Compose `--profile apps` | Shared Helm chart (`deploy/helm/tracewell/`), NodePorts on `kind`, AWS NLBs on EKS |
+| Observability | `--profile monitoring` | Prometheus + Grafana + `kafka-exporter` (`kafka_consumergroup_lag` and topic offsets) |
+
+Every schema migration in `deploy/migrations/` is checked by CI (`cmp`) against `docs/contracts/` so single-node compose and the 2x2 cluster stay in sync. GitHub Actions (`.github/workflows/images.yml`) builds `linux/amd64` images for all 6 services and pushes them to GHCR on merges to `main` so EKS x86 nodes pull directly without architecture mismatches.
+
+### 3.2 Horizontal Autoscaling & 12-Tenant Partition Fan-Out
+
+Kubernetes `autoscaling/v2` HPAs (`deploy/k8s/hpa.yaml`) scale `ingest` (1 to 4 replicas) and `evals` (2 to 6 replicas) at 60% CPU utilization using `metrics-server`. Because `traces.raw` has 6 partitions keyed by `project_id`, `evals` caps at 6 replicas so no pod sits idle without a partition.
+
+To guarantee all 6 partitions carry load during the demo, `003_loadtest_tenants.sql` seeds 12 projects (`proj_load_61` to `proj_load_72`, keys `tw_load_61` to `tw_load_72`) whose hashes land evenly at 2 tenants per partition. `loadtest/k6.js` runs two scenarios: `fanout_load` (default 300 req/s across the 12 keys to trigger HPA scale-out) and `noisy_neighbor` (500 req/s flood on `proj_demo` expecting `429`s alongside a 10 req/s probe on `proj_dev` targeting `< 100 ms` p95).
+
+### 3.3 Chaos Verification (`deploy/scripts/chaos-demo.sh`)
+
+`chaos-demo.sh` validates fault tolerance automatically on `kind` or EKS while streaming 500 tagged traces through Envoy:
+- At `t=3s`, deletes 1 Kafka broker pod (`tracewell-dual-role-1`) to trigger RF=3 failover.
+- At `t=8s`, deletes 1 ClickHouse replica pod (`chi-tracewell-tracewell-1-1-0`) so writes shift to the surviving replica.
+- At `t=13s`, deletes the `redis` pod to verify `ingest-svc` fails open.
+
+The script exits `0` only if all 500 traces return `202`, `count() == 500` holds in `tracewell.traces FINAL`, replicas match on every shard, `ingest_rate_limit_errors_total` incremented, and `deploy/scripts/cluster-proof.sh` passes.
 
 ---
 
