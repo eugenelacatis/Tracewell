@@ -1,0 +1,339 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Tracewell</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="vendor/reveal/reset.css">
+  <link rel="stylesheet" href="vendor/reveal/reveal.css">
+  <link rel="stylesheet" href="tokens.css">
+  <link rel="stylesheet" href="base.css">
+  <link rel="stylesheet" href="deck.css">
+</head>
+<body>
+  <div class="reveal">
+    <div class="slides">
+
+      <!-- Slide 1: Title -->
+      <section>
+        <div class="title-grid">
+          <div class="slide-top">
+            <div class="brand-mark">
+              <span class="brand-square" aria-hidden="true"></span>
+              <span>Tracewell</span>
+            </div>
+            <h1>Distributed LLM observability with provable completeness</h1>
+            <p class="lead">Decoupled writes, async safety scoring, and batch sequence checks that prove no trace was dropped under failure.</p>
+          </div>
+          <div class="slab accent-top">
+            <div class="led-row">
+              <span class="led ok" aria-hidden="true"></span>
+              <span>Kafka 3-broker KRaft + ClickHouse 2x2 on AWS EKS</span>
+            </div>
+            <p class="team-list">Eugene Lacatis, Rosnita Dey, Robbie Tambunting, Lucas Nguyen</p>
+            <p class="team-list">CMPE 273</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- Slide 2: End-to-End Architecture -->
+      <section>
+        <div class="slide-wrap">
+          <div class="slide-top">
+            <h2>One gateway in front, three independent Kafka consumers behind it</h2>
+            <p class="lead">SDKs get 202 Accepted once Kafka commits with acks=all, so slow evaluators or storage spikes never stall user traffic.</p>
+          </div>
+          <div class="arch-grid">
+            <div class="arch-col">
+              <div class="arch-node">
+                <strong>Python &amp; TypeScript SDKs</strong>
+                <span>HTTP/1.1 JSON and HTTP/2 gRPC with batch_seq receipts</span>
+              </div>
+              <div class="arch-node">
+                <strong>Envoy Gateway (:8080)</strong>
+                <span>Routes ingest and query traffic with a 1,000 req/s local bucket</span>
+              </div>
+              <div class="arch-node">
+                <strong>ingest-svc (Go)</strong>
+                <span>Derives project_id from API key, enforces 200 req/s in Redis</span>
+              </div>
+            </div>
+            <div class="arch-col">
+              <div class="slab teal-top">
+                <div class="led-row">
+                  <span class="led teal" aria-hidden="true"></span>
+                  <span>Kafka traces.raw</span>
+                </div>
+                <p class="lead" style="margin-top:12px;font-size:0.72em;">6 partitions keyed by project_id across 3 KRaft brokers (RF=3, min.insync.replicas=2).</p>
+              </div>
+              <div class="slab err-top">
+                <div class="led-row">
+                  <span class="led err" aria-hidden="true"></span>
+                  <span>Kafka traces.dlq</span>
+                </div>
+                <p class="lead" style="margin-top:12px;font-size:0.72em;">Failed batches land here after 3 retries and replay cleanly via dlq-replay.</p>
+              </div>
+            </div>
+            <div class="arch-col">
+              <div class="arch-node">
+                <strong>writer-svc (Go)</strong>
+                <span>Writes ClickHouse 2x2 ReplicatedReplacingMergeTree + ingest_batches</span>
+              </div>
+              <div class="arch-node">
+                <strong>eval-workers (Python)</strong>
+                <span>Scores 5 evaluators and writes results to evals.results</span>
+              </div>
+              <div class="arch-node">
+                <strong>alerter (Go) &amp; query-svc (Go)</strong>
+                <span>10s sliding-window Slack alerts plus Next.js dashboard with 10s Redis cache</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Slide 3: Gateway, Multi-Tenancy & Fail-Open Caching -->
+      <section>
+        <div class="slide-wrap">
+          <div class="slide-top">
+            <h2>Tenant isolation under a 500 req/s noisy neighbor</h2>
+            <p class="lead">Server-side project lookup blocks cross-tenant reads with 404, and Redis rate limits keep one tenant from slowing another.</p>
+          </div>
+          <div class="split-wide">
+            <div class="slab accent-top">
+              <ul class="plain-list">
+                <li>
+                  <span class="led blue" aria-hidden="true"></span>
+                  <span><code class="code-inline">ingest-svc</code> caps each project at 200 req/s in Redis and fails open if Redis goes down.</span>
+                </li>
+                <li>
+                  <span class="led ok" aria-hidden="true"></span>
+                  <span><code class="code-inline">query-svc</code> caches read responses for 10s keyed by project_id, flipping <code class="code-inline">X-Cache</code> from MISS to HIT.</span>
+                </li>
+                <li>
+                  <span class="led err" aria-hidden="true"></span>
+                  <span>Cross-tenant URLs return 404 so callers cannot probe other orgs.</span>
+                </li>
+              </ul>
+            </div>
+            <div class="shot-placeholder">
+              <strong>Pending screenshot (Saturday EKS run)</strong>
+              <p>Grafana noisy-neighbor panel showing 429s on proj_demo while proj_dev stays under 100 ms p95.</p>
+              <code>images/beat2-noisy-neighbor.png</code>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Slide 4: Consumer Groups & Async Evaluators -->
+      <section>
+        <div class="slide-wrap">
+          <div class="slide-top">
+            <h2>12 load tenants hash evenly across 6 partitions for HPA scale-out</h2>
+            <p class="lead">Pre-baking the 420 MB Detoxify weights into the image lets eval pods boot offline and scale from 2 to 6 replicas.</p>
+          </div>
+          <div class="lanes-6">
+            <div class="lane-cell"><strong>P0</strong><span>2 tenants</span></div>
+            <div class="lane-cell"><strong>P1</strong><span>2 tenants</span></div>
+            <div class="lane-cell"><strong>P2</strong><span>2 tenants</span></div>
+            <div class="lane-cell"><strong>P3</strong><span>2 tenants</span></div>
+            <div class="lane-cell"><strong>P4</strong><span>2 tenants</span></div>
+            <div class="lane-cell"><strong>P5</strong><span>2 tenants</span></div>
+          </div>
+          <div class="split-2">
+            <div class="slab">
+              <ul class="plain-list">
+                <li>
+                  <span class="led teal" aria-hidden="true"></span>
+                  <span>5 evaluators score 0 to 1 (latency, empty_completion, pii, toxicity, llm_judge) in a 5-thread pool.</span>
+                </li>
+                <li>
+                  <span class="led ok" aria-hidden="true"></span>
+                  <span>Offsets commit only after acks=all flush, and ClickHouse FINAL collapses rebalance duplicates.</span>
+                </li>
+              </ul>
+            </div>
+            <div class="shot-placeholder" style="min-height:220px;">
+              <strong>Pending screenshot (Saturday EKS run)</strong>
+              <p>kubectl get hpa scaling evals from 2 to 6 replicas with Grafana lag draining to 0.</p>
+              <code>images/beat3-hpa-lag.png</code>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Slide 5: Sliding-Window Alerting -->
+      <section>
+        <div class="slide-wrap">
+          <div class="slide-top">
+            <h2>10-second sliding windows fire Slack deep links within 40 seconds</h2>
+            <p class="lead">The alerter tracks exact nearest-rank p95, error rate, and spend in memory and saves every event to Postgres before delivery.</p>
+          </div>
+          <div class="split-wide">
+            <table class="ledger">
+              <thead>
+                <tr>
+                  <th>Metric</th>
+                  <th>Sample guard</th>
+                  <th>Trigger</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><code class="code-inline">error_rate</code></td>
+                  <td>At least 5 spans</td>
+                  <td>Ratio above threshold</td>
+                </tr>
+                <tr>
+                  <td><code class="code-inline">p95_latency_ms</code></td>
+                  <td>At least 5 traces</td>
+                  <td>Nearest-rank p95 above threshold</td>
+                </tr>
+                <tr>
+                  <td><code class="code-inline">cost_usd</code></td>
+                  <td>None (fires immediately)</td>
+                  <td>Window spend above threshold</td>
+                </tr>
+              </tbody>
+            </table>
+            <div class="shot-placeholder">
+              <strong>Pending screenshot (Saturday EKS run)</strong>
+              <p>Slack alert message opening the filtered /traces?from=...&amp;to=... window on EKS.</p>
+              <code>images/beat6-slack-alert.png</code>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Slide 6: Replication, Sharding & Chaos Recovery -->
+      <section>
+        <div class="slide-wrap">
+          <div class="slide-top">
+            <h2>Killing a broker, a replica, and Redis mid-load loses 0 of 500 traces</h2>
+            <p class="lead">Kafka RF=3 and ClickHouse 2x2 absorb pod failures while ingest fails open on Redis loss.</p>
+          </div>
+          <div class="stat-row">
+            <div class="stat-item">
+              <div class="stat-val ok">500 / 500</div>
+              <div class="stat-label">Traces stored under FINAL (target: 500)</div>
+            </div>
+            <div class="stat-item">
+              <div class="stat-val accent">2 x 2</div>
+              <div class="stat-label">ClickHouse shards and replicas with 3 Keepers</div>
+            </div>
+            <div class="stat-item">
+              <div class="stat-val ok">0 drift</div>
+              <div class="stat-label">Matching rows across replicas after cluster-proof.sh</div>
+            </div>
+          </div>
+          <div class="shot-placeholder" style="min-height:240px;">
+            <strong>Pending screenshot (Saturday EKS run)</strong>
+            <p>chaos-demo.sh and cluster-proof.sh terminal output showing ingest_rate_limit_errors_total &gt; 0 and 500/500 stored.</p>
+            <code>images/beat4-chaos.png</code>
+          </div>
+        </div>
+      </section>
+
+      <!-- Slide 7: Provable Completeness & DLQ Replay -->
+      <section>
+        <div class="slide-wrap">
+          <div class="slide-top">
+            <h2>Batch sequence receipts turn silent loss into a visible gap</h2>
+            <p class="lead">/v1/integrity stays uncached and scans ingest_batches FINAL alongside live Kafka DLQ offsets.</p>
+          </div>
+          <div class="split-2">
+            <div>
+              <div class="seq-strip">
+                <div class="seq-box ok">1</div>
+                <div class="seq-box ok">2</div>
+                <div class="seq-box gap">3</div>
+                <div class="seq-box ok">4</div>
+                <div class="seq-box ok">5</div>
+              </div>
+              <table class="ledger">
+                <thead>
+                  <tr>
+                    <th>Step</th>
+                    <th>Stored</th>
+                    <th>Missing</th>
+                    <th>DLQ</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td>Gap injected</td>
+                    <td>4 / 5</td>
+                    <td><span class="badge err">#3</span></td>
+                    <td><span class="badge err">1</span></td>
+                  </tr>
+                  <tr>
+                    <td>After replay</td>
+                    <td>5 / 5</td>
+                    <td><span class="badge ok">contiguous</span></td>
+                    <td><span class="badge ok">0</span></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="shot-placeholder">
+              <strong>Pending screenshot (Saturday EKS run)</strong>
+              <p>/integrity page showing red #3 gap before dlq-replay and green contiguous after replay.</p>
+              <code>images/beat5-integrity.png</code>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Slide 8: Engineering Tradeoffs -->
+      <section>
+        <div class="slide-wrap">
+          <div class="slide-top">
+            <h2>Three deliberate engineering tradeoffs</h2>
+            <p class="lead">EKS benchmark numbers from Saturday's rehearsal go here alongside the architecture choices we kept.</p>
+          </div>
+          <table class="ledger">
+            <thead>
+              <tr>
+                <th>Choice we made</th>
+                <th>What it gave us</th>
+                <th>Cost we accepted</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>At-least-once Kafka + ClickHouse FINAL</td>
+                <td>No distributed two-phase commit on the write path</td>
+                <td>Reads pay FINAL merge overhead on unmerged parts</td>
+              </tr>
+              <tr>
+                <td>Pre-baked Detoxify weights in evals image</td>
+                <td>Offline HPA scale-out without a 420 MB download stall</td>
+                <td>Larger container image pushed to GHCR</td>
+              </tr>
+              <tr>
+                <td>In-memory 10s alert sliding windows</td>
+                <td>Exact nearest-rank p95 with zero external round-trips</td>
+                <td>Pod restart resets trailing windows and cooldowns</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+    </div>
+  </div>
+
+  <script src="vendor/reveal/reveal.js"></script>
+  <script>
+    Reveal.initialize({
+      hash: true,
+      width: 1920,
+      height: 1080,
+      controls: true,
+      progress: true,
+      transition: 'none'
+    });
+  </script>
+</body>
+</html>

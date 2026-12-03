@@ -1,0 +1,361 @@
+/* Direction B (Tactile Ledger Light) + Tracewell web/app/globals.css palette */
+
+.reveal .slides section {
+  box-sizing: border-box;
+  width: 100% !important;
+  height: 100%;
+  padding: 72px 96px;
+  text-align: left;
+}
+
+.slide-wrap {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 32px;
+}
+
+.slide-top h1 {
+  margin: 0 0 18px;
+  max-width: 18ch;
+}
+
+.slide-top h2 {
+  margin: 0 0 14px;
+  max-width: 26ch;
+}
+
+.lead {
+  font-size: 0.92em;
+  color: var(--muted);
+  line-height: 1.45;
+  max-width: 58ch;
+  margin: 0;
+}
+
+/* Tactile hardware frames (Direction B signature) */
+.slab {
+  background: var(--surface);
+  border: 3px solid var(--text);
+  box-shadow: 8px 8px 0 var(--text);
+  padding: 28px 34px;
+}
+
+.slab.accent-top {
+  border-top: 8px solid var(--accent);
+}
+
+.slab.teal-top {
+  border-top: 8px solid var(--bar-gen);
+}
+
+.slab.err-top {
+  border-top: 8px solid var(--err);
+}
+
+.led-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  font-size: 0.8em;
+  font-weight: 600;
+}
+
+.led {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 2.5px solid var(--text);
+  display: inline-block;
+  flex-shrink: 0;
+}
+
+.led.ok { background: var(--ok); }
+.led.blue { background: var(--accent); }
+.led.teal { background: var(--bar-gen); }
+.led.err { background: var(--err); }
+
+/* Title slide composition */
+.title-grid {
+  display: grid;
+  grid-template-columns: 1.15fr 0.85fr;
+  gap: 56px;
+  align-items: end;
+  height: 100%;
+}
+
+.brand-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 24px;
+  font-size: 0.72em;
+  font-weight: 700;
+}
+
+.brand-square {
+  width: 22px;
+  height: 22px;
+  border-radius: 4px;
+  background: var(--accent);
+  border: 2.5px solid var(--text);
+}
+
+.team-list {
+  font-size: 0.72em;
+  color: var(--muted);
+  margin-top: 14px;
+}
+
+/* Split layout */
+.split-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 44px;
+  align-items: stretch;
+  flex: 1;
+}
+
+.split-wide {
+  display: grid;
+  grid-template-columns: 1.15fr 0.85fr;
+  gap: 44px;
+  align-items: stretch;
+  flex: 1;
+}
+
+/* Architecture pipeline */
+.arch-grid {
+  display: grid;
+  grid-template-columns: 0.9fr 1.1fr 1.2fr;
+  gap: 28px;
+  align-items: stretch;
+  flex: 1;
+}
+
+.arch-col {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 18px;
+}
+
+.arch-node {
+  background: var(--surface);
+  border: 3px solid var(--text);
+  box-shadow: 6px 6px 0 var(--text);
+  padding: 18px 22px;
+}
+
+.arch-node strong {
+  display: block;
+  font-size: 0.78em;
+  margin-bottom: 4px;
+}
+
+.arch-node span {
+  display: block;
+  font-size: 0.64em;
+  color: var(--muted);
+}
+
+/* 6-partition lane strip */
+.lanes-6 {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 16px;
+}
+
+.lane-cell {
+  background: var(--surface);
+  border: 3px solid var(--text);
+  box-shadow: 5px 5px 0 var(--text);
+  padding: 20px 14px;
+  text-align: center;
+}
+
+.lane-cell strong {
+  display: block;
+  font-size: 0.9em;
+  color: var(--accent);
+}
+
+.lane-cell span {
+  display: block;
+  font-size: 0.6em;
+  color: var(--muted);
+  margin-top: 6px;
+}
+
+/* Ledger table (matches web/app/globals.css table + Direction B frame) */
+.ledger {
+  width: 100%;
+  border-collapse: collapse;
+  background: var(--surface);
+  border: 3px solid var(--text);
+  box-shadow: 8px 8px 0 var(--text);
+  font-size: 0.7em;
+}
+
+.ledger th,
+.ledger td {
+  padding: 16px 22px;
+  border-bottom: 2px solid var(--border);
+  text-align: left;
+  vertical-align: middle;
+}
+
+.ledger th {
+  background: var(--surface-subtle);
+  color: var(--muted);
+  font-weight: 600;
+  font-size: 0.85em;
+}
+
+.ledger tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.badge {
+  display: inline-block;
+  padding: 4px 12px;
+  border-radius: 4px;
+  font-weight: 700;
+  font-size: 0.85em;
+}
+
+.badge.ok {
+  color: var(--ok);
+  background: var(--ok-bg);
+}
+
+.badge.err {
+  color: var(--err);
+  background: var(--err-bg);
+}
+
+/* Sequence cells for Slide 7 */
+.seq-strip {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 14px;
+  margin: 18px 0;
+}
+
+.seq-box {
+  padding: 20px 10px;
+  text-align: center;
+  border: 3px solid var(--text);
+  background: var(--surface);
+  box-shadow: 4px 4px 0 var(--text);
+  font-size: 0.95em;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.seq-box.ok {
+  background: var(--ok-bg);
+  color: var(--ok);
+}
+
+.seq-box.gap {
+  background: var(--err-bg);
+  color: var(--err);
+}
+
+/* Plain stat strip */
+.stat-row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 24px;
+}
+
+.stat-item {
+  background: var(--surface);
+  border: 3px solid var(--text);
+  box-shadow: 6px 6px 0 var(--text);
+  padding: 20px 24px;
+}
+
+.stat-val {
+  font-size: 1.35em;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+}
+
+.stat-val.ok { color: var(--ok); }
+.stat-val.err { color: var(--err); }
+.stat-val.accent { color: var(--accent); }
+
+.stat-label {
+  font-size: 0.62em;
+  color: var(--muted);
+  margin-top: 8px;
+}
+
+/* Labeled screenshot placeholder (for Saturday EKS captures) */
+.shot-placeholder {
+  background: var(--surface-subtle);
+  border: 3px dashed var(--muted);
+  padding: 32px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: flex-start;
+  gap: 12px;
+  height: 100%;
+  min-height: 360px;
+}
+
+.shot-placeholder strong {
+  font-size: 0.74em;
+  color: var(--text);
+}
+
+.shot-placeholder p {
+  font-size: 0.62em;
+  color: var(--muted);
+  margin: 0;
+}
+
+.shot-placeholder code {
+  font-family: var(--r-code-font);
+  font-size: 0.58em;
+  background: var(--surface);
+  border: 1.5px solid var(--border);
+  padding: 4px 10px;
+  border-radius: 4px;
+  color: var(--text);
+}
+
+/* Clean bullet list */
+.plain-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  font-size: 0.74em;
+  line-height: 1.4;
+}
+
+.plain-list li {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+}
+
+.plain-list .led {
+  margin-top: 10px;
+}
+
+.code-inline {
+  font-family: var(--r-code-font);
+  font-size: 0.88em;
+  background: var(--surface-subtle);
+  padding: 2px 8px;
+  border-radius: 4px;
+}
