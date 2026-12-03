@@ -176,6 +176,7 @@ jobs:
         run: |
           cmp docs/contracts/postgres.sql deploy/migrations/postgres/001_init.sql
           cmp docs/contracts/postgres_round2.sql deploy/migrations/postgres/002_round2.sql
+          cmp docs/contracts/postgres_round3.sql deploy/migrations/postgres/003_loadtest_tenants.sql
           cmp docs/contracts/clickhouse.sql deploy/migrations/clickhouse/001_init.sql
           cmp docs/contracts/clickhouse_cluster.sql deploy/migrations/clickhouse-cluster/001_cluster.sql
       - name: Scripts parse
