@@ -13,10 +13,12 @@ image:
 
 # One Deployment + Service per entry. Env values are templated, so they can use {{ .Values.global.* }}.
 # Service names (the map keys) match the compose service names; Envoy's config routes to them by name.
+# `autoscaled: true` leaves `replicas` unset because deploy/k8s/hpa.yaml controls it.
 services:
   ingest:
     image: tracewell/ingest
     port: 8081
+    autoscaled: true
     extraPorts:
       - { name: grpc, port: 9091 }
     env:
@@ -58,6 +60,7 @@ services:
   evals:
     image: tracewell/evals
     port: 8085
+    autoscaled: true
     readinessPath: /readyz
     env:
       EVALS_HTTP_ADDR: ":8085"

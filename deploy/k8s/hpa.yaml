@@ -1,0 +1,36 @@
+# CPU autoscaling for the two services that take load: ingest (HTTP/gRPC front door) and evals (Kafka
+# consumers, CPU-heavy). Needs metrics-server (installed by deploy/kind/up.sh and deploy/eks/up.sh).
+# The utilization % is of the container's CPU *request* (50m in values.yaml), so 60% is about 30m.
+# Both Deployments have `autoscaled: true` in values.yaml, so Helm doesn't set `replicas` and a
+# `helm upgrade` doesn't undo what the HPA scaled to.
+#
+# evals consumes a 6-partition topic, so more than 6 replicas would sit idle: that's the max.
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: ingest
+  labels: { app: ingest }
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: ingest }
+  minReplicas: 1
+  maxReplicas: 4
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target: { type: Utilization, averageUtilization: 60 }
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: evals
+  labels: { app: evals }
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: evals }
+  minReplicas: 2
+  maxReplicas: 6
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target: { type: Utilization, averageUtilization: 60 }
