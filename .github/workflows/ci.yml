@@ -75,10 +75,6 @@ jobs:
           cache-dependency-glob: ${{ matrix.dir }}/uv.lock
       - run: uv sync
       - name: ruff
-        # TODO(Track C): workers/evals has no ruff dev dependency and ~40 lint findings, so its lint
-        # step cannot pass yet. It is non-blocking until Track C fixes that. Remove this
-        # continue-on-error line then, so evals lint is enforced like everywhere else.
-        continue-on-error: ${{ matrix.dir == 'workers/evals' }}
         run: uv run ruff check
       - name: pytest
         run: uv run pytest
@@ -100,6 +96,22 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm run build
+
+  sdk-ts:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: sdk/ts
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: sdk/ts/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
 
   # Fails if a PR changes proto/ in a way that breaks existing readers, such as reusing or renumbering
   # a field. Compares the PR's proto/ with the one on main.
