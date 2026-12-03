@@ -55,19 +55,20 @@ services:
   evals:
     image: tracewell/evals
     port: 8085
-    # Known gap (Track C): evals /readyz hangs, so readiness uses /healthz until that is fixed.
-    readinessPath: /healthz
+    readinessPath: /readyz
     env:
       EVALS_HTTP_ADDR: ":8085"
       EVALS_KAFKA_BROKERS: "{{ .Values.global.kafkaBrokers }}"
-    resources: { requests: { cpu: 50m, memory: 128Mi }, limits: { memory: 512Mi } }
+    # Detoxify + PyTorch get OOMKilled at 512Mi.
+    resources: { requests: { cpu: 50m, memory: 128Mi }, limits: { memory: 1536Mi } }
   web:
     image: tracewell/web
     port: 3000
-    # Known gap (Track D): web has no /healthz yet, so probes are a TCP check on the port.
-    probe: tcp
+    # web only has /healthz (no /readyz), so both probes use it.
+    readinessPath: /healthz
     env:
       WEB_QUERY_URL: http://gateway:8080
+    service: { type: NodePort, nodePort: 30030 }
     resources: { requests: { cpu: 50m, memory: 128Mi }, limits: { memory: 512Mi } }
   gateway:
     # Stock Envoy. The config comes from a ConfigMap that deploy/kind/up.sh creates from
