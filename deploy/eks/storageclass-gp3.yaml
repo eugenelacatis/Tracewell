@@ -1,0 +1,24 @@
+# The default StorageClass on EKS: gp3 EBS volumes through the EBS CSI driver. None of our PVCs name a
+# storageClassName (Strimzi, the ClickHouse operator and the Postgres StatefulSet all take the default),
+# so this one class is what binds all 11.
+#
+# WaitForFirstConsumer matters: an EBS volume lives in one AZ, so it is only created once the pod is
+# scheduled, in that pod's AZ. Binding early would put a volume in an AZ where the pod can't run.
+#
+# EKS also ships a `gp2` class marked default, and two defaults make PVCs fail. deploy/eks/up.sh clears
+# that flag on gp2 before applying this file.
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: gp3
+  annotations:
+    storageclass.kubernetes.io/is-default-class: "true"
+provisioner: ebs.csi.aws.com
+volumeBindingMode: WaitForFirstConsumer
+reclaimPolicy: Delete   # a deleted PVC takes its volume with it, so down.sh doesn't leave volumes billing
+allowVolumeExpansion: true
+parameters:
+  type: gp3
+  fsType: ext4
+  # Tag every volume the driver creates, so down.sh can prove none is left.
+  tagSpecification_1: "project=tracewell"

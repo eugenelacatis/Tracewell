@@ -40,7 +40,122 @@ To separate Tracewell from standard observability clones, we focused on provable
 
 ## 3. Infrastructure, Replication, Sharding & HPA (Track B)
 
-*(Placeholder — Track B section.)*
+Track B owns everything that runs Tracewell rather than what Tracewell does: `docker-compose.yml`, the Kubernetes and Helm files in `deploy/`, the CI workflows, the k6 load test and the chaos script. The aim is to show, with real failures, that the replication and sharding choices hold. Design decisions are in ADRs [001](adr/001-kafka-event-backbone.md), [002](adr/002-clickhouse-sharded-storage.md) and [004](adr/004-self-hosted-operators-on-eks.md); how to run everything is in [`services/infra.md`](services/infra.md).
+
+### 3.1 One Stack, Three Targets
+
+The same services run in three places, and only the addresses and the storage layout change.
+
+| | Compose (daily development) | kind (local cluster) | AWS EKS (final demo) |
+|---|---|---|---|
+| Kafka | 1 broker, replication factor 1 | 3 brokers (Strimzi, KRaft), factor 3, `min.insync.replicas=2` | same as kind |
+| ClickHouse | 1 node | 2 shards x 2 replicas + 3 Keeper nodes (Altinity operator) | same as kind |
+| Postgres, Redis | 1 each | 1 each (Helm chart) | 1 each (Helm chart) |
+| Apps | built locally | built locally, loaded into kind | `linux/amd64` images from GHCR |
+| Reached through | `localhost` ports | `localhost:8080` (gateway), `:3000` (web), `:3300` (Grafana) | two Network Load Balancers |
+| Autoscaling | none | HPA on `ingest` and `evals` | same as kind |
+
+Services read all configuration from environment variables, so a service doesn't know which target it is on. Table names are the same in all three: compose uses a plain `ReplacingMergeTree`, while the cluster puts a `Distributed` table over replicated local tables under the same name.
+
+### 3.2 Kafka: a Replicated Event Log
+
+Ingest writes to Kafka and returns `202` once the write is acknowledged by all in-sync replicas. It never writes to ClickHouse, so the writer, the evaluators and the alerter each consume at their own pace.
+
+The settings below are for kind and EKS; compose runs a single broker with factor 1 and the same topic names.
+
+| Setting | Value | Reason |
+|---|---|---|
+| Brokers | 3, KRaft, each broker and controller | no ZooKeeper to run; one broker can be lost |
+| Topics | `traces.raw`, `evals.results`, `traces.dlq`: 6 partitions, factor 3, `min.insync.replicas=2` | with `acks=all`, one lost broker causes no failed write |
+| Key | `project_id` | one project stays in one partition and in order |
+| Topic creation | only from `KafkaTopic` resources | a stray client can't create a topic |
+| Message size | `traces.raw` 6 MiB, `traces.dlq` 8 MiB | ingest accepts bodies up to 5 MB |
+
+**Trade-offs.** Keying by project means one tenant can't use more than one partition's throughput, so the per-project rate limit in ingest (200 requests per second by default) is what protects the partition. A consumer group can use at most 6 members, which is why the evals HPA stops at 6. Losing two of three brokers stops writes: ingest returns a 5xx and the SDKs retry for about 15 seconds before dropping the batch (see [ADR 003](adr/003-at-least-once-and-completeness.md)).
+
+### 3.3 ClickHouse: 2 Shards x 2 Replicas
+
+Every table is a `ReplicatedReplacingMergeTree` on each replica with a `Distributed` table over it, and a 3-node Keeper coordinates replication.
+
+- **Shard key `sipHash64(trace_id)`.** All rows of one trace land on one shard. This matters for correctness, not only balance: a `ReplacingMergeTree` removes duplicates only inside one shard, and Kafka redelivers messages, so a redelivered row must reach the shard that holds the original or `FINAL` would count it twice.
+- **Writer rule.** The writer inserts into the `Distributed` table with `distributed_foreground_insert = 1`. The insert returns only when the shard has the rows, so "commit the Kafka offset only after the write is durable" stays true.
+- **Keeper with 3 nodes** keeps a majority when one pod is lost. If it loses two, the replicated tables turn read-only; inserts fail, the writer retries and dead-letters, and Kafka holds the data meanwhile.
+
+**Trade-offs.** Reads need `FINAL`, whose cost grows with the data. Replication is asynchronous, so a replica can briefly lag. A query over one project asks both shards, and only trace detail reads a single shard. Resharding is manual: adding a shard does not move existing rows.
+
+### 3.4 Autoscaling (HPA)
+
+`ingest` scales from 1 to 4 replicas and `evals` from 2 to 6, both at 60% CPU, using metrics-server. The maximum of 6 for `evals` equals the number of `traces.raw` partitions, since a seventh replica would get no partition.
+
+Three details matter:
+- **The percentage is of the CPU request**, which is 50m. Sixty percent is about 30m, so the HPAs scale under light load. That suits a demo, but it is not a capacity figure and is not reported as one.
+- **The Helm chart leaves `replicas` unset** for these two Deployments (`autoscaled: true`), so a `helm upgrade` doesn't reset what the HPA chose.
+- **A new `evals` pod must be ready quickly.** Track C pre-bakes the Detoxify weights into the image (Section 4.2), and the pod limit is 1536Mi because the model is killed at 512Mi.
+
+### 3.5 Load Test and Tenant Isolation
+
+`loadtest/k6.js` sends real `IngestBatch` JSON through `POST /v1/ingest` in two scenarios.
+
+| Scenario | What it does | Passes if |
+|---|---|---|
+| `fanout_load` | spreads requests evenly over 12 tenants (`proj_load_61` to `72`), 300 requests per second by default | at least 99% of requests get `202` |
+| `noisy_neighbor` | floods `proj_demo` at 500 requests per second while a second scenario times `proj_dev` at 10 requests per second | the flood gets `429`s, and the `proj_dev` probe has p95 under 100 ms and no failures |
+
+The tenants are numbered 61 to 72 because those 12 IDs hash, with Kafka's murmur2 partitioner, to exactly 2 per partition (0: 67, 69; 1: 62, 65; 2: 66, 70; 3: 68, 71; 4: 61, 72; 5: 63, 64). Using 01 to 12 would leave a partition empty and an evals replica idle. The Envoy gateway also caps all traffic at 1000 requests per second, so the default rate stays well below it.
+
+**Measured so far** (ingest on a local compose stack with one broker, called directly, not through the gateway or a cluster):
+
+| Check | Result |
+|---|---|
+| Partitions advanced | all 6, from 0 to 998, 998, 998, 4155, 998 and 1150; the four load-only partitions each got exactly 996 traces (2 tenants x 498) plus 2 preflight traces |
+| `fanout_load` | 5,976 requests, 0% failed |
+| `noisy_neighbor` flood | 3,156 accepted (about 210 per second, the 200 per second limit) and 4,345 rejected with `429` |
+| `noisy_neighbor` probe | p95 2.76 ms against the 100 ms target, 0% failed (loopback on one machine, so this shows the limiter isolates the tenant, not what latency a real network gives) |
+
+### 3.6 Resilience
+
+The table lists each failure we designed for, what should happen, and how far that has been verified.
+
+| Failure | Expected behavior | Mechanism | Verified |
+|---|---|---|---|
+| Redis down | ingest keeps accepting traces | rate-limit errors are counted and the request passes (fail open) | yes, compose: 20 of 20 requests accepted, `ingest_rate_limit_errors_total` +20 |
+| Redis restarted, seen from the dashboard | `query` goes briefly unready; users probably have to log in again | `query`'s `/readyz` pings Redis, and sessions are stored only in Redis, which has no persistence | not tested |
+| Writer process killed | no trace lost, none doubled | offset committed only after the insert, duplicates collapse | yes, by Track A (ADR 003): 100 of 100 stored, no duplicates |
+| One Kafka broker lost | no failed write, no lost trace | factor 3, `min.insync.replicas=2`, `acks=all` | not yet (needs kind or EKS) |
+| One ClickHouse replica lost | reads and writes continue on the other replica | replicated tables, insert through the `Distributed` table | not yet |
+| A consumer is slow or down | lag rises, then drains, nothing lost | independent consumer groups on a durable log | not yet |
+| Two brokers lost | writes stop; SDKs retry about 15 s, then drop | `min.insync.replicas=2` | by design, not tested |
+| Keeper loses its majority | tables read-only; writer retries then dead-letters | replication metadata is in Keeper | by design, not tested |
+
+`deploy/scripts/chaos-demo.sh` runs the unverified rows together. It sends 500 tagged traces through the gateway at about 20 per second while it deletes one Kafka broker (at 3 s), one ClickHouse replica (at 8 s) and the Redis pod (at 13 s). The sender retries like the SDKs, resending the identical batch, so a retry becomes a duplicate that the storage layer must collapse. It exits 0 only if all of these hold:
+
+1. every trace was accepted by ingest;
+2. `count()` is exactly 500 in `tracewell.traces FINAL` for this run's tag, so nothing was lost and nothing doubled;
+3. the replicas of each shard hold the same rows;
+4. `ingest_rate_limit_errors_total` increased, which proves ingest failed open instead of dropping requests;
+5. the broker, replica and Redis pod all came back;
+6. `deploy/scripts/cluster-proof.sh` still shows that rows are sharded across both shards and replicated within each.
+
+The results of this run on kind and on EKS are reported in Section 6. They are not in this section because the script has so far only had its sending, retry and fail-open logic tested against a compose stack, and no run against a cluster is recorded.
+
+### 3.7 Running on AWS EKS
+
+`deploy/eks/up.sh` creates the cluster and deploys the same chart with `values-eks.yaml`; `deploy/eks/down.sh` removes it.
+
+- **Cluster.** 3 `t3.large` nodes, one in each of 3 availability zones. The stack is about 38 pods, and a node's pod limit (a VPC CNI limit) is 11 on `t3.small`, 17 on `t3.medium` and 35 on `t3.large`. There is no NAT gateway, to save its hourly charge.
+- **Storage.** A default `gp3` StorageClass through the EBS CSI driver, with `WaitForFirstConsumer`, so each of the 11 volumes is created in the zone of its pod. EKS's own `gp2` default is switched off first, because two defaults make claims fail.
+- **Images.** GitHub Actions builds `linux/amd64` images and pushes them to GHCR on every change to `main`. An image built on Apple Silicon fails on EC2 with `exec format error`.
+- **Entry points.** Two Network Load Balancers, for the gateway and the dashboard. They work at layer 4, so HTTP/2 should pass through for gRPC. Only the traffic ports are public; Envoy's admin port stays inside the cluster.
+- **Cost control.** The cluster bills by the hour, roughly $0.40 at on-demand prices (an estimate, not measured). Everything is tagged `project=tracewell`, and `down.sh` deletes in dependency order: load balancers first, then Kafka, ClickHouse and every volume while the EBS driver is still running, then the cluster. It then asks AWS directly whether any node, load balancer, EBS volume or CloudFormation stack is left, and exits non-zero if so. Deleting the cluster before the volumes would orphan them and leave them billing.
+
+### 3.8 Limitations and What Is Not Yet Verified
+
+- **No measurements from a live cluster are recorded for Sections 3.2, 3.3 and 3.7.** The kind setup was written against the operators' documentation and a local kind cluster was created from it, but no results from it are recorded here. The EKS cluster is first created on Saturday, Dec 5. What has been checked and recorded is offline: Helm lint, `kubeconform`, `eksctl --dry-run`, shell syntax, and the teardown check against canned AWS responses.
+- **The numbers in 3.5 come from one broker on one laptop**, not from the target environment. No throughput limit has been measured.
+- **Postgres and Redis are single instances.** Redis loss is absorbed by failing open; Postgres loss makes ingest return `503` for any API key not in its 60 second cache.
+- **The public endpoints use plain HTTP**, including the dashboard login. This is acceptable only for a short-lived demo.
+- **Data is demo data.** There are no backups, no retention tuning (Kafka keeps the default 7 days) and small volumes (2Gi for Kafka and ClickHouse).
+- **Stateful pods are tied to the zone of their EBS volume**, so a lost node's pod can stay pending until a node exists in that zone.
 
 ---
 

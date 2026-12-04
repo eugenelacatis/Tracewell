@@ -14,6 +14,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 CLUSTER="${KIND_CLUSTER:-tracewell}"
 NS="${NS:-tracewell}"
+METRICS_SERVER_VERSION=3.12.2  # chart version (metrics-server 0.7.x); HPAs read CPU from it
 STRIMZI_VERSION=1.3.1        # chart version; serves kafka.strimzi.io/v1, KRaft only
 ALTINITY_VERSION=0.27.4      # clickhouse-operator chart version; also installs the Keeper CRD
 K="kubectl --context kind-${CLUSTER} -n ${NS}"
@@ -52,6 +53,14 @@ $H upgrade --install strimzi strimzi/strimzi-kafka-operator --version "$STRIMZI_
 $H upgrade --install clickhouse-operator altinity/altinity-clickhouse-operator --version "$ALTINITY_VERSION"
 $K rollout status deployment/strimzi-cluster-operator --timeout=300s
 $K rollout status deployment/clickhouse-operator-altinity-clickhouse-operator --timeout=300s
+
+step "metrics-server ${METRICS_SERVER_VERSION} (HPA needs it)"
+helm repo add metrics-server https://kubernetes-sigs.github.io/metrics-server/ >/dev/null 2>&1 || true
+helm repo update >/dev/null
+# kind's kubelets have self-signed certs, so metrics-server must skip verifying them. EKS doesn't need this.
+helm --kube-context "kind-${CLUSTER}" -n kube-system upgrade --install metrics-server metrics-server/metrics-server \
+  --version "$METRICS_SERVER_VERSION" --set 'args={--kubelet-insecure-tls}'
+kubectl --context "kind-${CLUSTER}" -n kube-system rollout status deployment/metrics-server --timeout=180s
 
 step "Kafka (3 brokers) and topics"
 $K apply -f deploy/k8s/kafka/
@@ -95,6 +104,9 @@ for d in postgres redis ingest writer query alerter evals web gateway; do
   fi
 done
 
+step "Autoscaling (HPA for ingest and evals)"
+$K apply -f deploy/k8s/hpa.yaml
+
 step "Prometheus and Grafana"
 $K create configmap prometheus-config --from-file=prometheus.yml=deploy/monitoring/prometheus.yml --dry-run=client -o yaml | $K apply -f -
 $K create configmap grafana-datasources --from-file=deploy/monitoring/grafana/provisioning/datasources --dry-run=client -o yaml | $K apply -f -
@@ -110,6 +122,7 @@ cat <<MSG
   Gateway   http://localhost:8080   (needs gateway/envoy.yaml from Track D)
   Grafana   http://localhost:3300   admin / tracewell
   Pods      kubectl --context kind-${CLUSTER} -n ${NS} get pods
+  Autoscaling                    kubectl --context kind-${CLUSTER} -n ${NS} get hpa   (TARGETS fills in after ~1 min)
   Prove the ClickHouse cluster:  bash deploy/scripts/cluster-proof.sh
   Tear down:                     bash deploy/kind/down.sh
 MSG

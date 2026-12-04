@@ -1,0 +1,47 @@
+# Overrides for AWS EKS: helm upgrade --install tracewell deploy/helm/tracewell -f deploy/helm/tracewell/values-eks.yaml
+# (deploy/eks/up.sh does this). Layered on values.yaml, so only what differs is here.
+#
+# Images come from GHCR, built for linux/amd64 by .github/workflows/images.yml. The default tag is `latest`
+# (the newest build of main); pin a build with --set image.tag=sha-<short>, which a manual run of that
+# workflow on a branch also produces.
+image:
+  tag: latest
+  pullPolicy: Always
+
+services:
+  ingest:
+    image: ghcr.io/eugenelacatis/tracewell/ingest
+  writer:
+    image: ghcr.io/eugenelacatis/tracewell/writer
+  query:
+    image: ghcr.io/eugenelacatis/tracewell/query
+  alerter:
+    image: ghcr.io/eugenelacatis/tracewell/alerter
+    env:
+      # Placeholder. up.sh sets the real value once AWS has given the web NLB its hostname
+      # (--set services.alerter.env.ALERTER_WEB_URL=http://<web-nlb-hostname>), then upgrades again.
+      ALERTER_WEB_URL: http://web-nlb-hostname-set-by-up-sh.invalid
+  evals:
+    image: ghcr.io/eugenelacatis/tracewell/evals
+  web:
+    image: ghcr.io/eugenelacatis/tracewell/web
+    service:
+      type: ClusterIP
+      nodePort: null # kind's NodePort 30030 isn't needed here
+      public:
+        port: 80 # the dashboard at http://<web-nlb-hostname>
+        annotations: &nlb
+          # An L4 Network Load Balancer, not a classic one. It passes TCP through untouched, which keeps
+          # HTTP/2 intact for gRPC.
+          service.beta.kubernetes.io/aws-load-balancer-type: "nlb"
+          # One gateway/web pod lives in one AZ; let the NLB's nodes in the other AZs reach it too.
+          service.beta.kubernetes.io/aws-load-balancer-cross-zone-load-balancing-enabled: "true"
+  gateway:
+    service:
+      type: ClusterIP
+      nodePort: null # kind's NodePort 30080 isn't needed here
+      public:
+        # http://<gateway-nlb-hostname>:8080 for HTTP and gRPC (SDKs, k6). The LoadBalancer exposes only
+        # this port: Envoy's admin port 9901 stays inside the cluster, where Prometheus scrapes it.
+        port: 8080
+        annotations: *nlb

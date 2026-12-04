@@ -13,10 +13,12 @@ image:
 
 # One Deployment + Service per entry. Env values are templated, so they can use {{ .Values.global.* }}.
 # Service names (the map keys) match the compose service names; Envoy's config routes to them by name.
+# `autoscaled: true` leaves `replicas` unset because deploy/k8s/hpa.yaml controls it.
 services:
   ingest:
     image: tracewell/ingest
     port: 8081
+    autoscaled: true
     extraPorts:
       - { name: grpc, port: 9091 }
     env:
@@ -43,6 +45,7 @@ services:
       QUERY_CLICKHOUSE_DSN: "{{ .Values.global.clickhouseDsn }}"
       QUERY_POSTGRES_DSN: "{{ .Values.global.postgresDsn }}"
       QUERY_REDIS_ADDR: "{{ .Values.global.redisAddr }}"
+      QUERY_PROMETHEUS_URL: http://prometheus:9090
     resources: { requests: { cpu: 50m, memory: 64Mi }, limits: { memory: 256Mi } }
   alerter:
     image: tracewell/alerter
@@ -51,23 +54,27 @@ services:
       ALERTER_HTTP_ADDR: ":8083"
       ALERTER_KAFKA_BROKERS: "{{ .Values.global.kafkaBrokers }}"
       ALERTER_POSTGRES_DSN: "{{ .Values.global.postgresDsn }}"
+      # Base URL of the dashboard in Slack links: web's kind NodePort. values-eks.yaml overrides it.
+      ALERTER_WEB_URL: http://localhost:3000
     resources: { requests: { cpu: 50m, memory: 64Mi }, limits: { memory: 256Mi } }
   evals:
     image: tracewell/evals
     port: 8085
-    # Known gap (Track C): evals /readyz hangs, so readiness uses /healthz until that is fixed.
-    readinessPath: /healthz
+    autoscaled: true
+    readinessPath: /readyz
     env:
       EVALS_HTTP_ADDR: ":8085"
       EVALS_KAFKA_BROKERS: "{{ .Values.global.kafkaBrokers }}"
-    resources: { requests: { cpu: 50m, memory: 128Mi }, limits: { memory: 512Mi } }
+    # Detoxify + PyTorch get OOMKilled at 512Mi.
+    resources: { requests: { cpu: 50m, memory: 128Mi }, limits: { memory: 1536Mi } }
   web:
     image: tracewell/web
     port: 3000
-    # Known gap (Track D): web has no /healthz yet, so probes are a TCP check on the port.
-    probe: tcp
+    # web only has /healthz (no /readyz), so both probes use it.
+    readinessPath: /healthz
     env:
       WEB_QUERY_URL: http://gateway:8080
+    service: { type: NodePort, nodePort: 30030 }
     resources: { requests: { cpu: 50m, memory: 128Mi }, limits: { memory: 512Mi } }
   gateway:
     # Stock Envoy. The config comes from a ConfigMap that deploy/kind/up.sh creates from
