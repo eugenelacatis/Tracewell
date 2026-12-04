@@ -461,11 +461,11 @@ for p in 8081 8082 8083 8084 8085; do curl -fs -m 5 localhost:$p/readyz && echo 
 - Some dashboard panels stay empty until the services emit the contract's metric names (see Monitoring).
 - Operator versions are pinned in `deploy/kind/up.sh` and `deploy/eks/up.sh` (Strimzi 1.3.1, Altinity 0.27.4,
   metrics-server chart 3.12.2). They are duplicated, so change both.
-- **Not verified on a live cluster yet.** The kind setup was written against the operators' documented
+- **No live-cluster results are recorded yet.** The kind setup was written against the operators' documented
   behaviour. For round 3, these were checked offline only (`helm lint`, `kubeconform`, `eksctl --dry-run`,
-  `bash -n`) or against compose, never end to end: the HPAs scaling under `fanout_load`, k6 through the
-  gateway, `chaos-demo.sh` as a whole, and everything on EKS (cluster, EBS binding, NLBs, gRPC through the NLB,
-  `down.sh`). The leftover check in `down.sh` was tested against canned AWS responses only. Update this list
+  `bash -n`) or against compose, with no end-to-end run recorded: the HPAs scaling under `fanout_load`, k6
+  through the gateway, `chaos-demo.sh` as a whole, and everything on EKS (cluster, EBS binding, NLBs, gRPC
+  through the NLB, `down.sh`). The leftover check in `down.sh` was tested against canned AWS responses only. Update this list
   after the EKS rehearsal on Dec 5.
 - No throughput figure has been measured. `fanout_load` defaults to 300 requests/s, chosen to stay under the
   gateway's 1000 requests/s limit, not to find a limit.

@@ -1,6 +1,6 @@
 # ADR 002: ClickHouse as a sharded and replicated trace store
 
-- Status: Accepted (Track B, Round 3). Nothing here has been measured on a live cluster yet (see Evidence).
+- Status: Accepted (Track B, Round 3). No live-cluster measurements are recorded yet (see Evidence).
 - Date: 2026-12-03
 - Scope: the tables `traces`, `spans`, `evals` and `ingest_batches`, and the ClickHouse `tracewell` cluster
   (2 shards x 2 replicas on kind and EKS, one node in compose)
@@ -79,8 +79,9 @@ Costs and limits:
 
 ## Evidence
 
-Nothing for this decision has been measured on a live cluster. Round 2's kind setup was written against the
-operators' documentation and has never run end to end, and EKS does not exist yet. What exists today:
+No measurements for this decision are recorded from a live cluster. Round 2's kind setup was written against
+the operators' documentation, and a local kind cluster was created from it, but its results were not recorded.
+EKS does not exist yet. What exists today:
 
 - The schema is a contract file (`docs/contracts/clickhouse_cluster.sql`), and CI checks that the migration is
   an exact copy of it.
