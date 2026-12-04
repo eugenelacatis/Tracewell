@@ -228,5 +228,5 @@ if [ "$failed" = 0 ]; then
 fi
 echo
 echo "FAIL. If stored < $TOTAL, look for dead-lettered messages (retries exhausted): the writer's dlq-replay tool,"
-echo "  kubectl -n $NS exec deploy/writer -- dlq-replay inspect"
+echo "  kubectl -n $NS exec deploy/writer -- /dlq-replay inspect"
 exit 1

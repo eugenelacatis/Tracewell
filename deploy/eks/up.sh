@@ -6,7 +6,7 @@
 # Safe to re-run: every step is idempotent, so after a failure just run it again.
 #
 # THIS COSTS MONEY while it exists (EKS control plane + 3 x t3.large + 2 NLBs + EBS volumes, roughly
-# $0.30/hour all in). Run deploy/eks/down.sh as soon as you're done; it also proves nothing is left behind.
+# $0.40/hour all in at on-demand prices). Run deploy/eks/down.sh as soon as you're done; it also proves nothing is left behind.
 #
 # Needs: aws (logged in), eksctl, kubectl, helm, curl. The six images must already be on GHCR and public:
 # they are built by .github/workflows/images.yml when main changes, or by running that workflow by hand.
