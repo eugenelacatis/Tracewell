@@ -185,4 +185,4 @@ jobs:
           cmp docs/contracts/clickhouse.sql deploy/migrations/clickhouse/001_init.sql
           cmp docs/contracts/clickhouse_cluster.sql deploy/migrations/clickhouse-cluster/001_cluster.sql
       - name: Scripts parse
-        run: for f in deploy/scripts/*.sh deploy/kind/*.sh; do bash -n "$f"; done
+        run: for f in deploy/scripts/*.sh deploy/kind/*.sh deploy/eks/*.sh; do bash -n "$f"; done
