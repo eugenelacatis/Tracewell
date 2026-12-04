@@ -6,6 +6,10 @@
 #   t=3s    delete 1 Kafka broker pod        -> producers and consumers fail over to the other brokers (RF=3)
 #   t=8s    delete 1 ClickHouse replica pod  -> inserts go to that shard's other replica
 #   t=13s   delete the Redis pod             -> ingest can't count requests, so it must let them through
+#           Side effects on the dashboard (this script never calls query-svc, so its result is unaffected):
+#           query-svc's /readyz pings Redis, so it can go unready for a few seconds, and the dashboard's
+#           login sessions are kept only in Redis, which has no persistence, so expect to log in again.
+#           Don't reload the dashboard while this runs.
 # Clients retry like the SDKs do (429 and 5xx: back off and resend the SAME batch), so a retry is a
 # duplicate message; the writer's dedupe and ReplacingMergeTree turn it back into one row.
 #
@@ -144,7 +148,7 @@ chaos() {
 
   sleep 5
   $K get pods -l app=redis -o jsonpath='{.items[0].metadata.uid}' > "$WORK/uid-redis"
-  echo "[t+13s] deleting redis"
+  echo "[t+13s] deleting redis (query-svc goes briefly unready and dashboard sessions are probably lost)"
   $K delete pod -l app=redis --wait=false >/dev/null
 }
 

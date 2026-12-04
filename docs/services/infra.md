@@ -291,6 +291,11 @@ the writer's dedupe and ReplacingMergeTree turn back into one row. It exits 0 on
 - the broker, replica and Redis pod all came back;
 - `deploy/scripts/cluster-proof.sh` still passes.
 
+Deleting Redis also affects the dashboard, though not the script's result (it never calls `query`): `query`'s
+`/readyz` checks Redis, so it can go unready for a few seconds, and the contract keeps login sessions only in
+Redis, which has no persistence, so expect to log in again afterwards (not tested). Don't reload the dashboard
+while it runs.
+
 `BASE_URL` points it at another gateway (the EKS one), and `CHAOS_TRACES` and `CHAOS_RPS` change the load; the
 header of the script lists every setting. If it ends with fewer than 500 stored, messages were probably
 dead-lettered after their retries ran out: `kubectl -n tracewell exec deploy/writer -- /dlq-replay inspect`.

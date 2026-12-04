@@ -98,6 +98,7 @@ The table lists each failure we designed for, what should happen, and how far th
 | Failure | Expected behavior | Mechanism | Verified |
 |---|---|---|---|
 | Redis down | ingest keeps accepting traces | rate-limit errors are counted and the request passes (fail open) | yes, compose: 20 of 20 requests accepted, `ingest_rate_limit_errors_total` +20 |
+| Redis restarted, seen from the dashboard | `query` goes briefly unready; users probably have to log in again | `query`'s `/readyz` pings Redis, and sessions are stored only in Redis, which has no persistence | not tested |
 | Writer process killed | no trace lost, none doubled | offset committed only after the insert, duplicates collapse | yes, by Track A (ADR 003): 100 of 100 stored, no duplicates |
 | One Kafka broker lost | no failed write, no lost trace | factor 3, `min.insync.replicas=2`, `acks=all` | not yet (needs kind or EKS) |
 | One ClickHouse replica lost | reads and writes continue on the other replica | replicated tables, insert through the `Distributed` table | not yet |

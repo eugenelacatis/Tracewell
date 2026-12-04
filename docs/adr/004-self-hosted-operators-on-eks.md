@@ -67,7 +67,9 @@ Costs and limits:
 - **We operate the stateful systems.** There are no managed upgrades, backups or monitoring. The data is demo
   data: the StorageClass reclaims volumes on delete, so deleting the cluster deletes it.
 - **Postgres and Redis are single points of failure.** A Redis outage is absorbed because ingest fails open
-  (ADR 003). A Postgres outage makes ingest return `503` for any API key not in its 60 second cache.
+  (ADR 003). `query-svc` is less lucky: its `/readyz` checks Redis, so it can go briefly unready, and the
+  contract keeps dashboard sessions only in Redis, which has no persistence, so a Redis restart most likely logs
+  everyone out (not tested). A Postgres outage makes ingest return `503` for any API key not in its 60 second cache.
 - **Stateful pods are tied to the zone of their EBS volume.** If a node is lost, its pod can only restart in
   that zone, and it stays `Pending` until a node exists there.
 - **It bills by the hour**, roughly $0.40 at on-demand prices (not measured). A forgotten cluster, an orphaned
