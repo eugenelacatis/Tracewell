@@ -97,4 +97,29 @@ spec:
       port: {{ .port }}
       targetPort: {{ .name }}
     {{- end }}
+{{- /* service.public: an extra Service "<name>-lb" (type LoadBalancer) that exposes ONLY the main port. It is
+       separate from the "<name>" Service on purpose: that one keeps the extra ports (Envoy's admin port 9901,
+       which Prometheus scrapes in-cluster) and must not end up on a public load balancer. */}}
+{{- with (get (default dict $svc.service) "public") }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}-lb
+  labels:
+    app: {{ $name }}
+    {{- include "tracewell.labels" $ | nindent 4 }}
+  {{- with .annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: LoadBalancer
+  selector:
+    app: {{ $name }}
+  ports:
+    - name: http
+      port: {{ default $svc.port .port }}
+      targetPort: http
+{{- end }}
 {{- end }}

@@ -159,12 +159,17 @@ jobs:
           helm template tracewell deploy/helm/tracewell | kubeconform -strict -summary
           # Also the shape used when gateway/envoy.yaml isn't there yet (see deploy/kind/up.sh).
           helm template tracewell deploy/helm/tracewell --set services.gateway=null | kubeconform -strict -summary
+          # The EKS shape: GHCR images and the two NLB Services.
+          helm lint deploy/helm/tracewell -f deploy/helm/tracewell/values-eks.yaml
+          helm template tracewell deploy/helm/tracewell -f deploy/helm/tracewell/values-eks.yaml | kubeconform -strict -summary
       - name: Kafka, ClickHouse and monitoring manifests
         run: |
           kubeconform -strict -summary -ignore-missing-schemas \
             -schema-location default \
             -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
             deploy/k8s
+      - name: EKS StorageClass
+        run: kubeconform -strict -summary deploy/eks/storageclass-gp3.yaml
       - name: Compose files
         run: docker compose --profile apps --profile monitoring config -q
       - name: Prometheus config and Grafana dashboard

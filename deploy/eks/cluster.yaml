@@ -1,0 +1,48 @@
+# EKS cluster for the demo and the backup video, created by deploy/eks/up.sh:  eksctl create cluster -f deploy/eks/cluster.yaml
+# Deleted by deploy/eks/down.sh. It costs money for every hour it exists (control plane + 3 x t3.large),
+# so don't leave it running.
+#
+# Why these choices:
+#   - 3 x t3.large, one per AZ. The stack is about 38 pods; t3.small/medium allow only 11/17 pods per node
+#     (VPC CNI IP limits) so they hit the pod limit, t3.large allows 35 per node.
+#   - No NAT gateway. Nodes sit in public subnets and reach GHCR and AWS APIs through the internet gateway,
+#     which saves the NAT's hourly charge and one more thing for down.sh to delete.
+#   - IAM OIDC + the aws-ebs-csi-driver addon: the addon's role is what lets the driver create EBS volumes
+#     for the 11 PVCs (Kafka x3, ClickHouse x4, Keeper x3, Postgres). Its StorageClass is storageclass-gp3.yaml.
+#   - `version` is left out on purpose, so eksctl uses its default, which is a version EKS still supports.
+#     Pinning an old one risks extended-support pricing (several times the control plane price).
+apiVersion: eksctl.io/v1alpha5
+kind: ClusterConfig
+
+metadata:
+  name: tracewell
+  region: us-west-2
+  tags:
+    project: tracewell   # on everything eksctl creates; down.sh's leftover check looks for it
+
+availabilityZones: [us-west-2a, us-west-2b, us-west-2c]
+
+vpc:
+  nat:
+    gateway: Disable
+
+iam:
+  withOIDC: true
+
+addons:
+  - name: aws-ebs-csi-driver
+    wellKnownPolicies:
+      ebsCSIController: true
+
+managedNodeGroups:
+  - name: workers
+    instanceType: t3.large
+    desiredCapacity: 3
+    minSize: 3
+    maxSize: 4
+    availabilityZones: [us-west-2a, us-west-2b, us-west-2c]
+    volumeSize: 50
+    volumeType: gp3
+    labels: { role: workers }
+    tags:
+      project: tracewell
