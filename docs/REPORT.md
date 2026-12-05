@@ -34,7 +34,29 @@ To separate Tracewell from standard observability clones, we focused on provable
 
 ## 2. Write Path & Provable Completeness (Track A)
 
-*(Placeholder — Track A section.)*
+Track A owns the Python and TypeScript SDKs (`sdk/python/`, `sdk/ts/`), the ingestion service (`services/ingest/`), the ClickHouse writer (`services/writer/`), and the DLQ replay CLI (`services/writer/cmd/dlq-replay/`). The full rationale lives in [ADR 003](adr/003-at-least-once-and-completeness.md).
+
+### 2.1 SDK Batching & Sequence Numbers
+
+Both SDKs send each trace once, when it ends, bundled with all of its spans. On process startup, an SDK generates a random UUID4 `sdk_instance_id` and numbers every outgoing `IngestBatch` sequentially starting at 1 (`batch_seq`), setting `idempotency_key` to `<sdk_instance_id>:<batch_seq>`. The Python SDK talks HTTP (`POST /v1/ingest`), while `@tracewell/sdk` supports both HTTP and HTTP/2 gRPC (`tracewell.v1.IngestService/Ingest`).
+
+On network errors, `429` (honoring `Retry-After`), or `5xx`, the SDK retries up to 6 times over about 15 seconds with jittered backoff, resending the exact same `idempotency_key` and `batch_seq`. On `413 payload_too_large` (or gRPC `RESOURCE_EXHAUSTED` with no `retry-after` trailer), the SDK splits future batches instead of retrying.
+
+### 2.2 Ingestion & Fail-Open Rate Limiting (`services/ingest`)
+
+`ingest-svc` exposes HTTP on port 8081 and gRPC on port 9091, sharing one `internal/ingest` pipeline so both transports enforce identical rules:
+
+1. Authenticate `Authorization: Bearer <api key>` against SHA-256 hashes in Postgres `api_keys` (cached in memory for 60 seconds). `ingest-svc` overwrites `project_id` on the batch and every trace from the key's row, never trusting client input.
+2. Enforce a fixed 1-second per-project rate limit in Redis (`rl:ingest:<project_id>:<unix second>`, default 200 req/s) using `INCR` + `EXPIRE 2s`. If Redis is unreachable (200 ms dial, 100 ms read/write), `ingest-svc` fails open, increments `ingest_rate_limit_errors_total`, and accepts the batch so a cache outage never drops customer traces. Redis is excluded from `ingest-svc`'s `/readyz` check for the same reason.
+3. Produce binary protobuf `IngestBatch` records to Kafka `traces.raw` keyed by `project_id` with `acks=all` and an idempotent producer, returning `202 Accepted` only after all in-sync replicas confirm durability.
+
+### 2.3 Durable ClickHouse Writer & `dlq-replay` (`services/writer`)
+
+`writer-svc` consumes `traces.raw` and `evals.results` under consumer group `writer` with auto-commit disabled. It buffers up to 500 rows or 1 second, computes trace rollups (`status`, `span_count`, `total_tokens`, `cost_usd`) from each trace's spans, and flushes tables in strict order: `spans`, `traces`, `evals`, and finally `ingest_batches`. Writing `ingest_batches` last means a receipt row only exists once the entire batch is stored.
+
+On the 2x2 ClickHouse cluster, `writer-svc` sets `distributed_foreground_insert = 1` so every `INSERT` waits until the target shard persists the block before offsets commit. Failed flushes retry after 2s and 5s (3 attempts total, ~7s window covering a ~3s ClickHouse restart or replica failover). If all 3 attempts fail, or if a message cannot decode, `writer-svc` wraps the payload in a `DeadLetter` protobuf, produces it to `traces.dlq` with its original key, and commits the source offset only after the DLQ write succeeds.
+
+Because every ClickHouse table uses `ReplacingMergeTree(ingested_at)` keyed on message IDs, retries after a crash or replay never double-count under `FINAL`. `dlq-replay` (`inspect`, `replay`, `inject-demo-gap`, shipped inside the `writer` image) lets operators inspect `traces.dlq` without committing, inject a deterministic missing `batch_seq = 3` gap for testing, and republish dead-lettered payloads under consumer group `dlq-replayer` so `/v1/integrity` drops back to 0 open gaps and 0 DLQ messages.
 
 ---
 
