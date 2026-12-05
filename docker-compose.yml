@@ -183,6 +183,8 @@ services:
       QUERY_CLICKHOUSE_DSN: clickhouse://tracewell:tracewell@clickhouse:9000/tracewell
       QUERY_POSTGRES_DSN: postgres://tracewell:tracewell@postgres:5432/tracewell?sslmode=disable
       QUERY_REDIS_ADDR: redis:6379
+      # Only answers with `--profile monitoring`; /v1/integrity fails open to null when it's unreachable.
+      QUERY_PROMETHEUS_URL: http://prometheus:9090
     depends_on:
       redis: { condition: service_healthy }
       migrate: { condition: service_completed_successfully }
@@ -202,6 +204,8 @@ services:
       ALERTER_HTTP_ADDR: ":8083"
       ALERTER_KAFKA_BROKERS: kafka:29092
       ALERTER_POSTGRES_DSN: postgres://tracewell:tracewell@postgres:5432/tracewell?sslmode=disable
+      # Base URL of the dashboard in Slack deep links. Opened in the user's browser, so it's the host port.
+      ALERTER_WEB_URL: http://localhost:3000
     depends_on:
       migrate: { condition: service_completed_successfully }
       kafka-init: { condition: service_completed_successfully }

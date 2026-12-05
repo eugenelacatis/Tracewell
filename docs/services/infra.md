@@ -1,4 +1,4 @@
-# Local infrastructure (docker compose, kind and Helm)
+# Infrastructure (docker compose, kind, Helm and AWS EKS)
 
 Track B. There are two ways to run Tracewell on one machine:
 
@@ -11,6 +11,9 @@ Track B. There are two ways to run Tracewell on one machine:
 | Start | `docker compose up -d` | `bash deploy/kind/up.sh` |
 
 Compose is the daily path. Services behave the same on both, because only the addresses change.
+
+A third target, [AWS EKS](#aws-eks), runs the same Helm chart on real AWS nodes for the final demo. It costs
+money for every hour it exists.
 
 ## Start, stop, reset
 
@@ -57,6 +60,7 @@ ones use the cache.
 | ClickHouse tables | `traces`, `spans`, `evals`, `ingest_batches` | `deploy/migrations/clickhouse/001_init.sql` |
 | Postgres tables + dev seed | `orgs`, `projects`, `api_keys`, `alert_rules`, `alert_events`, plus org `org_dev`, project `proj_dev`, API key `tw_dev_localkey` and one alert rule | `deploy/migrations/postgres/001_init.sql` |
 | Postgres round 2 | `users`, `memberships`, `alert_rules.deleted_at`, a second org and project (`proj_demo`, key `tw_demo_otherkey`), dev login `dev@tracewell.local` / `tracewell` | `deploy/migrations/postgres/002_round2.sql`, applied by the `migrate` job |
+| Postgres round 3 | org `org_load` with 12 load-test projects `proj_load_61` to `proj_load_72`, keys `tw_load_61` to `tw_load_72` (see [Load test](#load-test-k6)) | `deploy/migrations/postgres/003_loadtest_tenants.sql`, applied by the `migrate` job |
 | Kafka topics | `traces.raw`, `evals.results`, `traces.dlq`: 6 partitions, replication factor 1 | `kafka-init` in `docker-compose.yml` |
 
 Every migration file is an exact copy of a contract in `docs/contracts/` (CI checks this). Change the
@@ -161,9 +165,9 @@ container means that container. If a service on your machine can't connect, chec
 ## Gateway
 
 Envoy runs as `gateway` in the `apps` profile: one listener on 8080 for HTTP and gRPC, admin on 9901. Its
-routes are in `gateway/envoy.yaml`, which Track D owns. Until that file exists on your branch, start the
-rest without it: `docker compose --profile apps up -d --scale gateway=0`. (Without the file, Docker creates
-an empty folder with that name and the gateway container fails.)
+routes are in `gateway/envoy.yaml`, which Track D owns. On an old branch that doesn't have that file yet,
+start the rest without it: `docker compose --profile apps up -d --scale gateway=0`. (Without the file, Docker
+creates an empty folder with that name and the gateway container fails.)
 
 ## Monitoring (compose)
 
@@ -196,6 +200,7 @@ emit the metrics `docs/contracts/README.md` promises** (for example `evals_score
 | ClickHouse schema | replicated local tables + Distributed tables | `deploy/migrations/clickhouse-cluster/001_cluster.sql` |
 | Apps, Postgres, Redis | one Helm chart | `deploy/helm/tracewell/` |
 | Prometheus, Grafana | plain Deployments, same config as compose | `deploy/k8s/monitoring/` |
+| metrics-server, HPAs | metrics-server (with `--kubelet-insecure-tls`, which kind needs) in `kube-system`; CPU HPAs for ingest and evals | `deploy/kind/up.sh`, `deploy/k8s/hpa.yaml` |
 
 You need `docker`, `kind`, `kubectl` and `helm` (`brew install kind helm`), and Docker Desktop running.
 
@@ -205,13 +210,15 @@ bash deploy/kind/down.sh      # delete the cluster and ALL its data
 kubectl --context kind-tracewell -n tracewell get pods
 ```
 
-Everything lives in the `tracewell` namespace. Open `localhost:8080` for the gateway and
-`localhost:3300` for Grafana (`admin` / `tracewell`). If `gateway/envoy.yaml` doesn't exist yet, `up.sh`
-warns and deploys without the gateway, so nothing answers on 8080 until you re-run it.
+Everything lives in the `tracewell` namespace. Open `localhost:8080` for the gateway, `localhost:3000` for
+the dashboard (web, NodePort 30030) and `localhost:3300` for Grafana (`admin` / `tracewell`). If
+`gateway/envoy.yaml` doesn't exist on your branch, `up.sh` warns and deploys without the gateway, so nothing
+answers on 8080 until you re-run it.
 
-The app images are built locally and loaded into kind (`bash deploy/scripts/build-images.sh --kind`), because
-there is no registry yet. After a code change, rebuild with that script, then
-`kubectl -n tracewell rollout restart deployment/<service>`.
+On kind the app images are built locally and loaded into the cluster (`bash deploy/scripts/build-images.sh --kind`;
+the chart's `pullPolicy: Never` means kind never pulls). After a code change, rebuild with that script, then
+`kubectl -n tracewell rollout restart deployment/<service>`. EKS pulls from a registry instead, see
+[Container images](#container-images-ghcr).
 
 ### How much memory kind needs
 
@@ -233,11 +240,22 @@ hook runs the Postgres migrations after each install or upgrade. Check it withou
 ```
 helm lint deploy/helm/tracewell
 helm template tracewell deploy/helm/tracewell | kubeconform -strict -summary
+helm template tracewell deploy/helm/tracewell -f deploy/helm/tracewell/values-eks.yaml | kubeconform -strict -summary
 ```
 
-Two probes are weaker than they should be until other tracks fix their side: `evals` uses `/healthz` for
-readiness because its `/readyz` hangs (Track C), and `web` uses a TCP check because it has no `/healthz`
-(Track D).
+Probes: `evals` is ready on `/readyz`; `web` has no `/readyz`, so both its probes use `/healthz`. `evals` has a
+1536Mi memory limit because Detoxify and PyTorch are OOM-killed at 512Mi.
+
+Two chart options go beyond the basics:
+
+- `autoscaled: true` on a service leaves `replicas` out of its Deployment, so the HPA owns the count and a
+  `helm upgrade` doesn't reset it. Ingest and evals use it.
+- `service.public` adds a second Service, `<name>-lb`, of type LoadBalancer that exposes only the main port.
+  EKS uses it for the gateway and web. It is separate from the normal Service on purpose: that one also has
+  Envoy's admin port 9901, which Prometheus scrapes in-cluster and which must not be on a public load balancer.
+
+`values-eks.yaml` is the EKS overlay (GHCR images, the two `public` blocks). The kind render doesn't change
+when it isn't used.
 
 ### Prove it works
 
@@ -254,21 +272,143 @@ kubectl -n tracewell exec chi-tracewell-tracewell-0-0-0 -- clickhouse-client -u 
   -q "SELECT _shard_num, hostName(), count() FROM clusterAllReplicas('tracewell', tracewell.traces_local) GROUP BY 1, 2 ORDER BY 1, 2"
 ```
 
-### Failure demo
-
-Send traffic and delete pods while it runs (INTEGRATION steps 11 to 13):
+### Chaos demo
 
 ```
-# terminal 1: 200 traces through the gateway
-cd sdk/python && TRACEWELL_HOST=http://localhost:8080 TRACEWELL_API_KEY=tw_dev_localkey \
-  uv run python ../../examples/chatbot.py --fake --count 200
-# terminal 2: kill one Kafka broker and one ClickHouse replica
-kubectl -n tracewell delete pod tracewell-dual-role-1
-kubectl -n tracewell delete pod chi-tracewell-tracewell-0-1-0
+bash deploy/scripts/chaos-demo.sh
 ```
 
-Traffic should keep flowing. When it finishes, the trace count in ClickHouse should still be exactly 200.
-Watch the "Consumer lag" panel in Grafana climb and then drain.
+Sends 500 tagged traces through the gateway (about 25 seconds) while it deletes one Kafka broker
+(`tracewell-dual-role-1`, at 3s), one ClickHouse replica (`chi-tracewell-tracewell-1-1-0`, at 8s) and the
+Redis pod (at 13s). Clients retry like the SDKs do and resend the same batch, so a retry is a duplicate that
+the writer's dedupe and ReplacingMergeTree turn back into one row. It exits 0 only if all of these hold:
+
+- ingest accepted all 500 traces (HTTP 202);
+- `count()` is 500 in `tracewell.traces FINAL` for this run's tag (nothing lost, nothing doubled);
+- the replicas of each shard hold the same rows for this run (no drift);
+- `ingest_rate_limit_errors_total` went up, which proves ingest failed open while Redis was down instead of
+  dropping requests;
+- the broker, replica and Redis pod all came back;
+- `deploy/scripts/cluster-proof.sh` still passes.
+
+Deleting Redis also affects the dashboard, though not the script's result (it never calls `query`): `query`'s
+`/readyz` checks Redis, so it can go unready for a few seconds, and the contract keeps login sessions only in
+Redis, which has no persistence, so expect to log in again afterwards (not tested). Don't reload the dashboard
+while it runs.
+
+`BASE_URL` points it at another gateway (the EKS one), and `CHAOS_TRACES` and `CHAOS_RPS` change the load; the
+header of the script lists every setting. If it ends with fewer than 500 stored, messages were probably
+dead-lettered after their retries ran out: `kubectl -n tracewell exec deploy/writer -- /dlq-replay inspect`.
+Watch the "Consumer lag" panel in Grafana climb and then drain while it runs.
+
+## Autoscaling (HPA)
+
+`deploy/k8s/hpa.yaml` has two `autoscaling/v2` HPAs at 60% CPU: `ingest` 1 to 4 replicas and `evals` 2 to 6
+(evals reads 6 partitions, so more replicas would sit idle). They need metrics-server, which both `up.sh`
+scripts install.
+
+```
+kubectl -n tracewell get hpa -w
+```
+
+`TARGETS` shows `<unknown>` for the first minute after metrics-server starts. The percentage is of the CPU
+*request* (50m), so 60% is about 30m of CPU: the HPAs scale up under light load. That suits the demo, but
+it isn't a capacity figure. Evals pods can use up to 1536Mi each, so on kind watch Docker's memory while it
+scales out.
+
+## Load test (k6)
+
+`loadtest/k6.js` sends real `IngestBatch` JSON to `POST /v1/ingest`. Its two scenarios:
+
+| Scenario | What it does | Passes if |
+|---|---|---|
+| `fanout_load` | Round-robins the 12 load tenants (`tw_load_61` to `tw_load_72`), 300 requests/s for 2 minutes by default | at least 99% of requests get 202 |
+| `noisy_neighbor` | Floods `tw_demo_otherkey` at 500 requests/s while `noisy_neighbor_probe` times `tw_dev_localkey` at 10 requests/s | the flood gets `429`s, and the probe has p95 under 100 ms and no failures |
+
+The tenants are `proj_load_61` to `72`, not `01` to `12`, because those 12 IDs hash to exactly 2 projects per
+`traces.raw` partition (`traces.raw` is keyed by `project_id`, so one project only ever uses one partition).
+`01` to `12` would leave a partition empty and an evals replica idle. The mapping is in
+`docs/contracts/postgres_round3.sql`.
+
+```
+k6 run loadtest/k6.js                              # both scenarios, one after the other
+k6 run -e SCENARIO=fanout_load loadtest/k6.js      # just one (or SCENARIO=noisy_neighbor)
+BASE_URL=http://<gateway-nlb>:8080 k6 run loadtest/k6.js     # against EKS
+docker run --rm -i -v "$PWD/loadtest:/s:ro" -e BASE_URL=http://host.docker.internal:8080 grafana/k6 run /s/k6.js
+```
+
+`brew install k6`, or use the Docker image above. Other settings are `FANOUT_RPS`, `FANOUT_DURATION`,
+`FANOUT_TRACES` and `FLOOD_DURATION` (see the header of the script). The gateway allows 1000 requests/s in
+total across all clients, so keep `FANOUT_RPS` under about 900, or Envoy answers `429` before ingest does and
+`fanout_load` fails. Before and after a run, all 6 partitions should have moved:
+
+```
+kubectl -n tracewell exec tracewell-dual-role-0 -- /opt/kafka/bin/kafka-get-offsets.sh \
+  --bootstrap-server localhost:9092 --topic traces.raw
+```
+
+A `preflight failed ... 401` message means `003_loadtest_tenants.sql` hasn't been applied: re-run
+`deploy/kind/up.sh` (it refreshes the migrations ConfigMap, and the Helm migrate job applies it) or, in
+compose, `docker compose up migrate`.
+
+## AWS EKS
+
+The same chart on real AWS nodes, for the final demo and the backup video. **It bills by the hour** (EKS
+control plane, 3 x t3.large, 2 NLBs, EBS volumes: roughly $0.40 an hour in total at on-demand prices, so check
+the current ones). Run `down.sh` when you're done. You need `aws` (logged in), `eksctl`, `kubectl` and `helm`.
+
+```
+bash deploy/eks/up.sh            # slow the first time (not timed yet; the cluster alone takes ~15 min); re-run after a failure
+bash deploy/eks/down.sh          # asks first; deletes everything, then checks the account
+bash deploy/eks/down.sh --check  # only checks for leftovers, deletes nothing
+```
+
+| Piece | How | Where |
+|---|---|---|
+| Cluster | `eksctl`: 3 `t3.large` nodes, one per AZ in `us-west-2`, IAM OIDC, the `aws-ebs-csi-driver` addon, no NAT gateway, everything tagged `project=tracewell` | `deploy/eks/cluster.yaml` |
+| Storage | default `gp3` StorageClass (`ebs.csi.aws.com`, `WaitForFirstConsumer`), so all 11 PVCs bind | `deploy/eks/storageclass-gp3.yaml` |
+| Apps | the same Helm chart, with GHCR images and two NLBs | `deploy/helm/tracewell/values-eks.yaml` |
+| Autoscaling | metrics-server (without kind's `--kubelet-insecure-tls`) and the same HPAs | `deploy/eks/up.sh`, `deploy/k8s/hpa.yaml` |
+
+Why these choices: the stack is about 38 pods, and `t3.small` and `t3.medium` allow only 11 and 17 pods per node
+(VPC CNI IP limits), while `t3.large` allows 35. There is no NAT gateway because the nodes sit in public
+subnets: that saves its hourly charge and one more thing to delete. EKS also ships a `gp2` class marked
+default, and two defaults make PVCs fail, so `up.sh` clears gp2's flag before applying gp3.
+
+`up.sh` first checks that GHCR serves all six images anonymously and stops before creating anything if not.
+After the install it waits for the two load balancers and runs `helm upgrade` again to set `ALERTER_WEB_URL` to
+the web hostname, because AWS only assigns the hostname after the first install. It ends by printing the
+gateway URL (`http://<gateway-nlb>:8080`, HTTP and gRPC), the dashboard URL (`http://<web-nlb>`) and the k6 and
+chaos commands for them. The NLBs are layer 4, so HTTP/2 should reach Envoy untouched (gRPC through them hasn't been tested yet, see
+Known gaps). Only the traffic port is public: Envoy's admin port stays inside the cluster. Grafana isn't public either:
+
+```
+kubectl --context tracewell-eks -n tracewell port-forward svc/grafana 3300:3000    # http://localhost:3300
+```
+
+`down.sh` works in this order, which matters. It deletes the LoadBalancer Services first, so Kubernetes deletes
+the NLBs. Then it deletes Kafka, ClickHouse and every PVC *while the EBS driver is still running*, because only
+that driver deletes a PVC's volume. If you delete the cluster first, the volumes are orphaned and keep billing.
+Then it runs `eksctl delete cluster`. Last, it asks AWS (not Kubernetes) whether anything is left: the cluster,
+EC2 nodes, load balancers tagged for the cluster, EBS volumes tagged `project=tracewell` or created for a PVC
+in the namespace, and `eksctl-tracewell-*` CloudFormation stacks. It prints `PASS` and exits 0 only if none is.
+
+### Container images (GHCR)
+
+EKS pulls `ghcr.io/eugenelacatis/tracewell/<service>` for ingest, writer, query, alerter, evals and web. The
+workflow `.github/workflows/images.yml` builds them for `linux/amd64` (an image built on Apple Silicon fails
+on EC2 with `exec format error`) and pushes them on every push to `main`, or when run by hand from the Actions
+tab. Each build gets a `sha-<short>` tag, and builds on `main` also get `latest`. A manual run on a branch gives
+you `sha-...` images to deploy before merging:
+
+```
+IMAGE_TAG=sha-1a2b3c4 bash deploy/eks/up.sh
+```
+
+The workflow is separate from `ci.yml` because `ci.yml` cancels superseded runs, which must not cancel a push.
+GHCR packages start out private. After the first run, the repo owner has to set each of the six packages to
+Public (GitHub > Packages > the package > Package settings > Change visibility), or the nodes can't pull them
+and pods sit in `ImagePullBackOff`.
 
 ## Health endpoints
 
@@ -287,11 +427,15 @@ for p in 8081 8082 8083 8084 8085; do curl -fs -m 5 localhost:$p/readyz && echo 
   and tears it down. It uses its own compose project, so it won't touch your dev data, but it needs the
   host ports free: run `docker compose down` first. `SMOKE_KEEP=1` leaves the stack up afterwards.
   `SMOKE_TIMEOUT=300` waits longer.
-- **CI** (`.github/workflows/ci.yml`, on PRs to `main`): `go vet` and `go test` per Go service, `ruff` and
-  `pytest` for the Python projects, `npm run lint` and `npm run build` for web, `buf breaking` on
-  `proto/`, an image build followed by the smoke test, and a `deploy-config` job that checks the Helm chart,
-  the Kafka and ClickHouse manifests, the compose files, the Prometheus config and Grafana dashboard, and that
-  each migration is still an exact copy of its contract. Jobs skip folders that don't exist yet.
+- **CI** (`.github/workflows/ci.yml`, on PRs to `main`): `go vet` and `go test` per Go service, `ruff` (it
+  blocks for every Python project, evals included) and `pytest` for the Python projects, `npm run lint` and
+  `npm run build` for web, `npm run lint` and `npm test` for `sdk/ts`, `buf breaking` on `proto/`, an image
+  build followed by the smoke test, and a `deploy-config` job that checks the Helm chart (default values and
+  `values-eks.yaml`), the Kafka, ClickHouse and monitoring manifests, the EKS StorageClass, the compose files,
+  the Prometheus config and Grafana dashboard, that every script parses, and that each migration (001 to 003
+  for Postgres) is still an exact copy of its contract. Jobs skip folders that don't exist yet.
+- **Images** (`.github/workflows/images.yml`, on pushes to `main` and by hand): builds and pushes the six
+  `linux/amd64` images to GHCR, see [Container images](#container-images-ghcr).
 
 ## Troubleshooting
 
@@ -307,16 +451,26 @@ for p in 8081 8082 8083 8084 8085; do curl -fs -m 5 localhost:$p/readyz && echo 
 | A Grafana panel is empty | That metric isn't emitted by the service yet, or no traffic has arrived. Check Prometheus, Status, Targets, then query the metric by name. |
 | kind pods stuck `Pending` or `OOMKilled` | Docker Desktop memory is too low. Raise it, or `bash deploy/kind/down.sh` and use compose. |
 | `up.sh` stops waiting on Kafka or ClickHouse | `kubectl -n tracewell get pods` and `describe` the pending one. First run downloads several GB of images, so just re-run it. |
+| EKS `up.sh` stops with "GHCR can't serve ..." | The images aren't built yet (merge to `main`, or run the Images workflow), or the packages are still private. See [Container images](#container-images-ghcr). It stops before creating anything that costs money. |
+| EKS pods in `ImagePullBackOff` | The package is private, or `IMAGE_TAG` doesn't exist. `kubectl -n tracewell describe pod <pod>` shows the pull error. |
+| EKS PVCs stay `Pending` | Two default StorageClasses, or the EBS CSI addon isn't active. `kubectl get storageclass` should show only `gp3` as default, and `eksctl get addon --cluster tracewell` should show `aws-ebs-csi-driver` as `ACTIVE`. |
+| `gateway-lb` or `web-lb` shows `<pending>` | AWS is still creating the NLB; give it a few minutes. If it stays, `kubectl -n tracewell describe svc gateway-lb` shows why. |
+| `kubectl get hpa` shows `<unknown>` | metrics-server isn't ready yet (about a minute after start), or the pod has no CPU request. `kubectl top pods` should print numbers. |
+| k6 stops with `preflight failed ... 401` | `003_loadtest_tenants.sql` wasn't applied. See [Load test](#load-test-k6). |
+| `down.sh` ends with `FAIL` | It lists what is still in the account. Re-run it, which finishes interrupted deletes. A stack in `DELETE_FAILED` or a load balancer still attached to the VPC is the usual cause. |
 
 ## Known gaps
 
-- `web` has no healthcheck, because it has no `/healthz` route yet (Track D). It starts after `query` is
-  healthy. On kind it uses a TCP probe.
-- `evals` `/readyz` (port 8085) hangs instead of answering. `/healthz` and `/metrics` are fine, so the
-  compose healthcheck still works. On kind, readiness uses `/healthz` (Track C).
-- `workers/evals` lint doesn't pass yet, so its `ruff` step in CI is non-blocking (Track C).
-- `gateway/envoy.yaml` isn't merged yet (Track D), so the gateway runs only once it lands.
+- Compose's `web` service has no healthcheck, although `web` serves `/healthz` now (the Helm chart uses it).
+  The comment above `web` in `docker-compose.yml` is out of date and the healthcheck can be added.
 - Some dashboard panels stay empty until the services emit the contract's metric names (see Monitoring).
-- The kind setup was written against the operators' documented behaviour. Operator versions are pinned in
-  `deploy/kind/up.sh` (Strimzi 1.3.1, Altinity 0.27.4).
-- Not built yet: autoscaling, chaos tests and the 5k spans/s load test (round 3), and EKS (round 4).
+- Operator versions are pinned in `deploy/kind/up.sh` and `deploy/eks/up.sh` (Strimzi 1.3.1, Altinity 0.27.4,
+  metrics-server chart 3.12.2). They are duplicated, so change both.
+- **No live-cluster results are recorded yet.** The kind setup was written against the operators' documented
+  behaviour. For round 3, these were checked offline only (`helm lint`, `kubeconform`, `eksctl --dry-run`,
+  `bash -n`) or against compose, with no end-to-end run recorded: the HPAs scaling under `fanout_load`, k6
+  through the gateway, `chaos-demo.sh` as a whole, and everything on EKS (cluster, EBS binding, NLBs, gRPC
+  through the NLB, `down.sh`). The leftover check in `down.sh` was tested against canned AWS responses only. Update this list
+  after the EKS rehearsal on Dec 5.
+- No throughput figure has been measured. `fanout_load` defaults to 300 requests/s, chosen to stay under the
+  gateway's 1000 requests/s limit, not to find a limit.
