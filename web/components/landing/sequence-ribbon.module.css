@@ -51,11 +51,13 @@
   opacity: 0;
   visibility: hidden;
   animation: status-gap 3.6s linear both;
+  animation-delay: var(--t0, 0ms);
 }
 
 .statusOk {
   color: var(--ok);
   animation: status-ok 3.6s linear both;
+  animation-delay: var(--t0, 0ms);
 }
 
 .track {
@@ -79,7 +81,7 @@
   font-size: 20px;
   font-variant-numeric: tabular-nums;
   animation: arrive 360ms cubic-bezier(0.2, 0.7, 0.2, 1) both;
-  animation-delay: calc(var(--i) * 80ms);
+  animation-delay: calc(var(--t0, 0ms) + var(--i) * 80ms);
 }
 
 /* Hatch layer for the replayed batch; fades in when the replay runs. */
@@ -115,6 +117,7 @@
   background: transparent;
   color: var(--text);
   animation: gap-then-replay 3.6s linear both;
+  animation-delay: calc(var(--t0, 0ms) + var(--i) * 80ms);
 }
 
 .foot {
@@ -131,6 +134,7 @@
   font-family: var(--font-geist-mono), var(--font-mono), monospace;
   font-size: 13px;
   animation: cmd 3.6s linear both;
+  animation-delay: var(--t0, 0ms);
 }
 
 .again {
@@ -141,17 +145,21 @@
   font: inherit;
   font-size: 14px;
   cursor: pointer;
-  transition: color 160ms ease;
+  transition: color 160ms ease, transform 160ms ease;
 }
 
 .again:hover {
   color: var(--text);
 }
 
+.again:active {
+  transform: scale(0.97);
+}
+
 .again:focus-visible {
-  outline: 2px solid var(--text);
+  outline: 2px solid var(--accent);
   outline-offset: 3px;
-  border-radius: 2px;
+  border-radius: 4px;
 }
 
 @keyframes arrive {

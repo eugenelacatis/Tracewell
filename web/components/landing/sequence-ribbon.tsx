@@ -16,7 +16,12 @@ export function SequenceRibbon(): ReactNode {
   const [run, setRun] = useState(0);
 
   return (
-    <figure key={run} className={styles.ribbon}>
+    <figure
+      key={run}
+      className={styles.ribbon}
+      // The first run waits for the hero entrance to settle; "Replay again" starts at once.
+      style={{ "--t0": run === 0 ? "1250ms" : "0ms" } as CSSProperties}
+    >
       <div className={styles.meta}>
         <span>Batches sent by one SDK process</span>
         <span className={styles.status} aria-hidden="true">

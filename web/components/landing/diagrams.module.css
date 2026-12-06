@@ -1,0 +1,89 @@
+/* Tokens (--surface, --bar, --gap, --accent ...) come from the landing page's .page scope. */
+
+.panel {
+  padding: 32px;
+  border: 1px solid var(--line-strong);
+  border-radius: 16px;
+  background: var(--surface);
+  transition: border-color 220ms ease;
+}
+
+.panel:hover {
+  border-color: #3d3d44;
+}
+
+.lanes {
+  position: relative;
+  display: grid;
+  gap: 12px;
+}
+
+.lane {
+  display: grid;
+  grid-template-columns: repeat(16, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.cell {
+  height: 30px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: var(--bar);
+}
+
+/* Past the limit: refused, drawn like the hero's open slot. */
+.refused {
+  border: 1px dashed var(--gap);
+  background: transparent;
+}
+
+/* The limit sits between cell 8 and cell 9, which is the exact middle of a 16-cell lane. */
+.limit {
+  position: absolute;
+  top: -10px;
+  bottom: -10px;
+  left: 50%;
+  border-left: 1px dashed var(--faint);
+}
+
+.chart {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.bar {
+  fill: var(--bar);
+}
+
+.barOver {
+  fill: var(--gap);
+}
+
+.threshold {
+  stroke: var(--gap);
+  stroke-width: 1;
+  stroke-dasharray: 3 4;
+  opacity: 0.8;
+}
+
+.bracket {
+  stroke: var(--accent);
+  stroke-width: 1;
+}
+
+@media (max-width: 560px) {
+  .panel {
+    padding: 20px;
+  }
+
+  .cell {
+    height: 22px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .panel {
+    transition: none;
+  }
+}
