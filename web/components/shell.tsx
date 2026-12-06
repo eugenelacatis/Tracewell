@@ -1,13 +1,14 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
 import { logoutAction } from "@/app/actions";
+import { isDemoMode } from "@/lib/demo";
 import type { AuthContext } from "@/lib/query";
 import { ProjectSwitcher } from "./project-switcher";
 
 export type NavSection = "overview" | "traces" | "sessions" | "alerts" | "integrity" | "api-keys";
 
 const NAV_ITEMS: Array<{ key: NavSection; href: string; label: string }> = [
-  { key: "overview", href: "/", label: "Overview" },
+  { key: "overview", href: "/overview", label: "Overview" },
   { key: "traces", href: "/traces", label: "Traces" },
   { key: "sessions", href: "/sessions", label: "Sessions" },
   { key: "alerts", href: "/alerts", label: "Alerts" },
@@ -24,16 +25,18 @@ export function AppShell({
   active: NavSection;
   children: ReactNode;
 }): ReactNode {
+  const demo = isDemoMode();
+  const navItems = demo ? NAV_ITEMS.filter((item) => item.key !== "api-keys") : NAV_ITEMS;
   return (
     <>
       <header className="topbar">
         <div className="topbar-left">
-          <Link href="/" className="brand">
+          <Link href="/overview" className="brand">
             <span className="brand-dot" aria-hidden="true" />
             Tracewell
           </Link>
           <nav className="topnav" aria-label="Primary">
-            {NAV_ITEMS.map((item) => (
+            {navItems.map((item) => (
               <Link
                 key={item.key}
                 href={item.href}
@@ -50,14 +53,22 @@ export function AppShell({
             orgs={auth.me.orgs}
             activeProjectId={auth.activeProject?.id ?? ""}
           />
-          <span className="user-chip" title={auth.me.user.email}>
-            {auth.me.user.name}
-          </span>
-          <form action={logoutAction}>
-            <button type="submit" className="btn btn-ghost">
-              Sign out
-            </button>
-          </form>
+          {demo ? (
+            <span className="user-chip" title="Everyone shares this read-mostly demo account">
+              Public demo
+            </span>
+          ) : (
+            <>
+              <span className="user-chip" title={auth.me.user.email}>
+                {auth.me.user.name}
+              </span>
+              <form action={logoutAction}>
+                <button type="submit" className="btn btn-ghost">
+                  Sign out
+                </button>
+              </form>
+            </>
+          )}
         </div>
       </header>
       <main>{children}</main>

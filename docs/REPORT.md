@@ -290,11 +290,22 @@ If Prometheus is unset or unreachable, both fields fail open to `null` so ClickH
 The dashboard runs Next.js 16 App Router in standalone mode. Session tokens stay in an `httpOnly` cookie (`tw_session`) and never touch client JavaScript; Server Components and Server Actions in `web/lib/query.ts` attach `Authorization` and `X-Tracewell-Project` on server-to-gateway requests.
 
 Pages cover the full operator loop:
-- `/` (Overview): time-range picker (`15m`, `1h`, `6h`, `24h`), model filter, KPI strip, 4 SVG charts (trace volume, error rate, p95/p50 latency, spend), and evaluator score cards. Request timestamps floor to 10-second boundaries so page reloads within the 10-second TTL share the same Redis cache key and hit `X-Cache: HIT`.
+- `/overview` (Overview): time-range picker (`15m`, `1h`, `6h`, `24h`), model filter, KPI strip, 4 SVG charts (trace volume, error rate, p95/p50 latency, spend), and evaluator score cards. Request timestamps floor to 10-second boundaries so page reloads within the 10-second TTL share the same Redis cache key and hit `X-Cache: HIT`.
 - `/traces` and `/traces/[traceId]`: cursor-paginated trace list (supporting `?from=` and `?to=` windows for Slack alert deep links) and a span waterfall with prompt/completion inspection and unified `0..1` evaluator badges (`>= 0.5` green, `< 0.5` red). Unknown or cross-tenant IDs await the fetch before streaming so `notFound()` returns a real HTTP 404.
 - `/sessions` and `/sessions/[sessionId]`: multi-turn conversation list and oldest-first turn timeline.
 - `/alerts` and `/settings/api-keys`: alert rule CRUD, fired alert history, one-time API key minting, key revocation, and project creation for org owners.
 - `/integrity`: live uncached view of active SDK instances, stored vs. expected batches, open gaps, stored traces, DLQ count, per-group consumer lag, and a per-instance table showing green `contiguous` badges or red missing sequence numbers with a manual Refresh button.
+
+### 5.5 Landing Page and Public Demo Access (Robbie Tambunting)
+
+The tracks overlapped here: Robbie (Track B) built this inside `web/`, with Track D reviewing. The course asked for the deployed app to be usable without an account, so a grader can go from the public URL to live data without a login form.
+
+- **Landing page at `/`.** A single page that explains the completeness check, shows measured results from Sections 3.5 and 3.6, and has one main button. The overview moved to `/overview`. The hero animation plays the integrity check: batch 7 of 12 goes missing, then `dlq-replay` restores it.
+- **Guest sign-in instead of removing auth.** Authentication carries tenant isolation, which is one of the concepts we demo (Section 5.2), so it stays. With `WEB_DEMO_MODE=true`, `GET /demo` signs the visitor in on the server as the seeded `org_dev` user, and every redirect that used to go to `/login` goes to `/demo`. A `proj_demo` URL still returns `404`. Because sessions live only in Redis, a Redis restart used to log everyone out; in demo mode the next click silently signs the visitor back in.
+- **Fewer controls for a shared account.** API key and project management and sign-out are hidden, and their server actions refuse to run. Alert rules stay editable for the Slack demo.
+- **No dead buttons.** The landing page probes `query-svc` through the gateway (1 s timeout, cached 10 s) before it shows the dashboard button. When the probe fails, the button becomes a link to the recorded demo or to the source.
+
+**Trade-off.** Hiding controls doesn't stop a visitor from copying their session cookie and calling the API directly. That's acceptable for a demo that runs for a few days on seed data, but a real deployment would add a `guest` role that `query-svc` enforces on writes.
 
 ---
 

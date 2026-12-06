@@ -74,6 +74,14 @@ services:
     readinessPath: /healthz
     env:
       WEB_QUERY_URL: http://gateway:8080
+      # Public demo: /demo signs visitors in as the seeded dev user (the seed credentials from
+      # deploy/migrations/postgres/002_round2.sql, already public). Set WEB_DEMO_MODE to "false" to
+      # bring the login form back.
+      WEB_DEMO_MODE: "true"
+      WEB_DEMO_EMAIL: dev@tracewell.local
+      WEB_DEMO_PASSWORD: tracewell
+      # Optional link to the recorded demo; the landing page hides that button while it's empty.
+      WEB_DEMO_VIDEO_URL: ""
     service: { type: NodePort, nodePort: 30030 }
     resources: { requests: { cpu: 50m, memory: 128Mi }, limits: { memory: 512Mi } }
   gateway:

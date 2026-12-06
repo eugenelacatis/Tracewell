@@ -1,7 +1,8 @@
 # Landing page and demo access plan
 
-Status: proposal, waiting for review. Nothing here is built yet.
-Proposed by: Track B (Robbie). Most of the code work is in `web/`, which Track D owns.
+Status: built, waiting for review. Copy approved.
+Built by: Robbie (Track B) inside `web/`, with Track D reviewing. Implementation details are in
+`docs/services/web.md` ("Public demo mode") and `docs/REPORT.md` §5.5.
 
 ## Goal
 
@@ -19,14 +20,21 @@ Constraints:
 
 ## Decisions needed
 
-| # | Decision | Recommendation | Owner |
-|---|---|---|---|
-| 1 | How visitors get in without logging in | Guest session through a `/demo` route (see "Demo access") | D |
-| 2 | Which project guests see | `proj_dev`, since the examples send traffic there | D, A |
-| 3 | What guests can change | Read everything; create and delete alert rules; hide API key and project creation | D |
-| 4 | Where the landing page lives | `/` of `web/`, with the dashboard overview moved to `/overview` | D |
-| 5 | What visitors see after the EKS cluster is torn down | A static copy of the landing page with the video and repo links | B, all |
-| 6 | Page length | 7 sections as drafted, or the 4-screen version in "Copy" | all |
+| # | Decision | Outcome |
+|---|---|---|
+| 1 | How visitors get in without logging in | Done: guest session through `/demo` |
+| 2 | Which project guests see | Done: `proj_dev`, where the examples send traffic |
+| 3 | What guests can change | Done: everything read-only except alert rules; API keys, projects and sign-out are off |
+| 4 | Where the landing page lives | Done: `/` of `web/`; the overview moved to `/overview` |
+| 5 | What visitors see after the EKS cluster is torn down | Done: no hosted fallback; the README says the live demo ran during the presentation and how to run it locally |
+| 6 | Page length | Done: all 7 sections, kept short |
+
+Still to fill in before Monday:
+
+- Optional: `WEB_DEMO_VIDEO_URL`. There is no hosted video URL yet, so it's left empty and the video
+  button stays hidden. Setting it later only needs a `web` restart.
+- The EKS chaos result, which would unlock the stronger headline and a fourth proof figure.
+- A license file. The page says "Source on GitHub", not "open source", because the repo has no license.
 
 ## Is login integrated deeply?
 
@@ -72,7 +80,7 @@ Changes by track:
 | Track | Change |
 |---|---|
 | D | `/demo` route, demo branch in `requireAuth()`, hidden controls, landing page at `/`, overview at `/overview` |
-| B | `WEB_DEMO_*` env in compose and Helm values; optionally a `usr_guest` migration; static fallback hosting (decision 5) |
+| B | `WEB_DEMO_*` env in compose and Helm values; optionally a `usr_guest` migration; README note for after teardown |
 | A | Confirm the examples and load test keep traffic flowing into the guest's project during the demo |
 
 ## No dead buttons
@@ -84,8 +92,8 @@ Changes by track:
 2. **`/demo` fails gracefully.** If the guest login fails, show a small page with the video and repo
    links instead of an error.
 3. **After teardown.** The landing page is served by `web` on EKS, so it disappears when
-   `deploy/eks/down.sh` runs. Graders who visit after Dec 7 would find nothing. Decision 5 proposes a
-   static copy (GitHub Pages or similar) whose only buttons are the video and the repo.
+   `deploy/eks/down.sh` runs. We decided against a hosted fallback: the README's "Live demo" section
+   explains that the demo ran during the presentation and how to run the stack locally.
 
 ## Copy
 

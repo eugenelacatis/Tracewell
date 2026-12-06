@@ -2,6 +2,20 @@
 
 Team: Eugene Lacatis, Rosnita Dey, Robbie Tambunting, Lucas Nguyen
 
+## Live demo
+
+The dashboard runs on AWS EKS only around the CMPE 273 presentation (Dec 5–7, 2026). Afterwards
+`deploy/eks/down.sh` deletes the cluster to stop AWS charges, so its public URL stops working.
+
+To run the whole stack yourself:
+
+```
+docker compose --profile apps up -d --build
+```
+
+Then open http://localhost:3000. The landing page's **Open the live dashboard** button signs you in to
+a demo project automatically. See [docs/DEMO_RUNBOOK.md](docs/DEMO_RUNBOOK.md) for the demo steps.
+
 ## Abstract
 
 Tracewell is an observability platform for applications built on large language models. An app sends

@@ -3,11 +3,27 @@ import { unstable_rethrow } from "next/navigation";
 import { APIKeysManager } from "@/components/api-keys-manager";
 import { AppShell } from "@/components/shell";
 import { ErrorState } from "@/components/states";
+import { isDemoMode } from "@/lib/demo";
 import { listAPIKeys, requireAuth } from "@/lib/query";
 import type { APIKeyItem } from "@/lib/types";
 
 export default async function APIKeysPage(): Promise<ReactNode> {
   const auth = await requireAuth();
+  if (isDemoMode()) {
+    return (
+      <AppShell auth={auth} active="api-keys">
+        <div className="page-head">
+          <div>
+            <h1>API Keys &amp; Projects</h1>
+            <p className="muted">
+              API keys and project settings are turned off in the public demo, because every visitor
+              shares one account. Run Tracewell locally with docker compose to manage keys.
+            </p>
+          </div>
+        </div>
+      </AppShell>
+    );
+  }
   const ownerOrgs = auth.me.orgs.filter((o) => o.role === "owner");
 
   let keys: APIKeyItem[] = [];
