@@ -1,7 +1,7 @@
 // Public landing page. Needs no session; the dashboard itself lives under /overview.
 // Every button is checked before it renders: the dashboard button only appears when the gateway
 // and query-svc answer, otherwise the page offers the recorded demo or the source code instead.
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import type { CSSProperties, ReactNode } from "react";
 import { Geist, Geist_Mono } from "next/font/google";
 import { CopyButton } from "@/components/landing/copy-button";
@@ -19,6 +19,13 @@ export const metadata: Metadata = {
   title: "Tracewell: LLM tracing that shows the batches you lost",
   description:
     "Self-hosted LLM observability. Tracewell numbers every batch your SDK sends and shows the gaps, so your cost and trace totals hold up.",
+};
+
+// Matches the page background so mobile browser chrome blends in, and asks for dark form and
+// scrollbar rendering. Applies to this route only; the dashboard keeps its own.
+export const viewport: Viewport = {
+  themeColor: "#000000",
+  colorScheme: "dark",
 };
 
 const REPORT_URL = `${REPO_URL}/blob/main/docs/REPORT.md`;
@@ -104,6 +111,15 @@ const FAQ: Array<{ q: string; a: ReactNode }> = [
   },
 ];
 
+/** Inline code token. Marked translate="no" so browser translation leaves commands and status codes alone. */
+function Code({ children }: { children: ReactNode }): ReactNode {
+  return (
+    <code className={styles.inlineCode} translate="no">
+      {children}
+    </code>
+  );
+}
+
 function ArrowIcon(): ReactNode {
   return (
     <svg className={styles.arrow} width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
@@ -177,10 +193,13 @@ export default async function LandingPage({ searchParams }: PageProps<"/">): Pro
   return (
     <div className={`${geist.variable} ${geistMono.variable} ${styles.page}`}>
       {/* Themes the viewport (background, scrollbar) for this page only; removed again when the visitor leaves. */}
-      <style>{"html{background:#000;scrollbar-color:#34343a #000}"}</style>
+      <style>{"html{background:#000;scrollbar-color:#34343a #000;scroll-padding-top:88px}"}</style>
+      <a className={styles.skip} href="#main">
+        Skip to content
+      </a>
       <header className={styles.top}>
         <div className={`${styles.wrap} ${styles.topInner}`}>
-          <span className={styles.brand}>
+          <span className={styles.brand} translate="no">
             <Mark />
             Tracewell
           </span>
@@ -199,7 +218,7 @@ export default async function LandingPage({ searchParams }: PageProps<"/">): Pro
       </header>
 
       <SmoothScroll className={styles.scroller}>
-        <main className={styles.main}>
+        <main id="main" tabIndex={-1} className={styles.main}>
           <section className={styles.hero}>
             <div className={styles.wrap}>
               <h1 className={styles.headline}>
@@ -281,7 +300,7 @@ export default async function LandingPage({ searchParams }: PageProps<"/">): Pro
                   <p>
                     A retry resends the same idempotency key, and storage collapses repeats, so a batch sent
                     twice is counted once. A batch that fails three times goes to a dead-letter queue, where{" "}
-                    <code className={styles.inlineCode}>dlq-replay</code> shows it and sends it again with
+                    <Code>dlq-replay</Code> shows it and sends it again with
                     one command.
                   </p>
                   <p>
@@ -300,11 +319,11 @@ export default async function LandingPage({ searchParams }: PageProps<"/">): Pro
                     <h3 className={styles.h3}>One team&apos;s traffic spike stays in that team&apos;s project</h3>
                     <p>
                       Each project gets its own rate limit, 200 requests per second by default. Past that,
-                      its requests get <code className={styles.inlineCode}>429</code> with{" "}
-                      <code className={styles.inlineCode}>Retry-After</code>, and other projects
+                      its requests get <Code>429</Code> with{" "}
+                      <Code>Retry-After</Code>, and other projects
                       don&apos;t notice. The project always comes from the API key, never from the request,
                       and a trace URL from another org returns{" "}
-                      <code className={styles.inlineCode}>404</code>.
+                      <Code>404</Code>.
                     </p>
                   </div>
                   <LimitLanes />
@@ -336,7 +355,7 @@ export default async function LandingPage({ searchParams }: PageProps<"/">): Pro
                     <span className={styles.windowTab}>Python SDK</span>
                     <CopyButton className={styles.copy} text={SNIPPET_TEXT} />
                   </div>
-                  <pre className={styles.code} aria-label="Python SDK example">
+                  <pre className={styles.code} role="region" aria-label="Python SDK example" tabIndex={0} translate="no">
                     <code>
                       {SNIPPET.map((line, i) => (
                         <span key={i} className={styles.codeLine}>
@@ -370,7 +389,7 @@ export default async function LandingPage({ searchParams }: PageProps<"/">): Pro
                     <h3 className={styles.h3}>Check the integrity page</h3>
                     <p>
                       It shows sent and stored batches for every SDK instance. Green means contiguous. A red
-                      number is a gap, and <code className={styles.inlineCode}>dlq-replay replay</code>{" "}
+                      number is a gap, and <Code>dlq-replay replay</Code>{" "}
                       closes it.
                     </p>
                   </li>
@@ -384,9 +403,9 @@ export default async function LandingPage({ searchParams }: PageProps<"/">): Pro
               <h2 className={styles.h2}>Free to run. You pay only for your own cluster.</h2>
               <div className={styles.offer}>
                 <p className={styles.offerText}>
-                  Tracewell runs locally with <code className={styles.inlineCode}>docker compose up</code>,
+                  Tracewell runs locally with <Code>docker compose up</Code>,
                   and on Kubernetes from one Helm chart (kind or AWS EKS). The reference cluster is 3{" "}
-                  <code className={styles.inlineCode}>t3.large</code> nodes, which we estimate at about $0.40
+                  <Code>t3.large</Code> nodes, which we estimate at about $0.40
                   an hour on demand. If you&apos;d rather have a hosted tool you can sign into today, Helicone
                   or LangSmith will get you there faster.
                 </p>
@@ -423,7 +442,7 @@ export default async function LandingPage({ searchParams }: PageProps<"/">): Pro
 
         <footer className={styles.footer}>
           <div className={`${styles.wrap} ${styles.footerInner}`}>
-            <span className={styles.footerBrand}>
+            <span className={styles.footerBrand} translate="no">
               <Mark />
               Tracewell, built for CMPE 273 Distributed Systems.
             </span>

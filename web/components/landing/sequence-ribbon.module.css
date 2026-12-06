@@ -285,6 +285,12 @@
   }
 }
 
+@media (pointer: coarse) {
+  .again {
+    min-height: 44px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .cell,
   .gap,

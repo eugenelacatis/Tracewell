@@ -1,7 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 interface CopyButtonProps {
   text: string;
@@ -11,6 +11,9 @@ interface CopyButtonProps {
 /** Copies the code block's text. The label reads "Copied" for two seconds afterwards. */
 export function CopyButton({ text, className }: CopyButtonProps): ReactNode {
   const [copied, setCopied] = useState(false);
+  const timer = useRef<number | undefined>(undefined);
+
+  useEffect(() => () => window.clearTimeout(timer.current), []);
 
   async function copy(): Promise<void> {
     try {
@@ -29,7 +32,8 @@ export function CopyButton({ text, className }: CopyButtonProps): ReactNode {
         if (!ok) return;
       }
       setCopied(true);
-      window.setTimeout(() => setCopied(false), 2000);
+      window.clearTimeout(timer.current);
+      timer.current = window.setTimeout(() => setCopied(false), 2000);
     } catch {
       // Clipboard access can be refused by permissions. The code stays selectable.
     }

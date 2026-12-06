@@ -47,6 +47,14 @@
   line-height: 1.6;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+  overflow-wrap: break-word;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.page a,
+.page button,
+.page summary {
+  touch-action: manipulation;
 }
 
 .page ::selection {
@@ -57,7 +65,7 @@
 .page a {
   color: var(--text);
   text-decoration: underline;
-  text-decoration-color: rgba(244, 244, 245, 0.3);
+  text-decoration-color: rgba(244, 244, 245, 0.55);
   text-decoration-thickness: 1px;
   text-underline-offset: 4px;
   transition: text-decoration-color 160ms ease, color 160ms ease, background-color 200ms ease,
@@ -70,7 +78,8 @@
 
 .page a:focus-visible,
 .page summary:focus-visible,
-.page button:focus-visible {
+.page button:focus-visible,
+.page pre:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 3px;
   border-radius: 6px;
@@ -96,7 +105,27 @@
 .wrap {
   max-width: 1240px;
   margin: 0 auto;
-  padding: 0 var(--s6);
+  padding: 0 max(var(--s6), env(safe-area-inset-right)) 0 max(var(--s6), env(safe-area-inset-left));
+}
+
+/* Skip link: off-screen until a keyboard user tabs to it. */
+.page .skip {
+  position: fixed;
+  top: var(--s3);
+  left: var(--s3);
+  z-index: 20;
+  padding: 10px 16px;
+  border-radius: 8px;
+  background: var(--text);
+  color: var(--bg);
+  font-size: 15px;
+  font-weight: 500;
+  text-decoration: none;
+  transform: translateY(-200%);
+}
+
+.page .skip:focus-visible {
+  transform: none;
 }
 
 /* Header: fixed and outside the smooth-scrolled content, so it never lags. Solid, not glass. */
@@ -656,11 +685,10 @@
   letter-spacing: -0.01em;
   cursor: pointer;
   list-style: none;
-  transition: color 160ms ease, padding-left 260ms var(--ease);
+  transition: color 160ms ease;
 }
 
 .faqQ:hover {
-  padding-left: 6px;
   color: #fff;
 }
 
@@ -824,7 +852,7 @@
 
 @media (max-width: 560px) {
   .wrap {
-    padding: 0 var(--s5);
+    padding: 0 max(var(--s5), env(safe-area-inset-right)) 0 max(var(--s5), env(safe-area-inset-left));
   }
 
   .page .navCta {
@@ -862,6 +890,24 @@
   }
 }
 
+/* Touch targets: at least 44px on coarse pointers. */
+@media (pointer: coarse) {
+  .page .topLink,
+  .copy {
+    min-height: 44px;
+  }
+
+  .page .topLink {
+    padding: 0 var(--s2);
+    margin-right: calc(var(--s2) * -1);
+  }
+
+  .faqQ {
+    padding-top: 22px;
+    padding-bottom: 22px;
+  }
+}
+
 /* Hover lift is a pointer affordance; touch devices skip it so taps don't leave things raised. */
 @media (hover: none) {
   .page .btnPrimary:hover,
@@ -870,9 +916,6 @@
     transform: none;
   }
 
-  .faqQ:hover {
-    padding-left: 0;
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -902,9 +945,5 @@
   .btnPrimary:hover .arrow,
   .finalLink a:hover .arrow {
     transform: none;
-  }
-
-  .faqQ:hover {
-    padding-left: 0;
   }
 }
