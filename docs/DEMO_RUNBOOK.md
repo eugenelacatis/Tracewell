@@ -16,7 +16,7 @@ export NS="tracewell"
    kubectl -n "$NS" get pods,pvc,hpa
    ```
 2. Open 4 browser tabs:
-   - `$WEB_URL` logged in as `dev@tracewell.local` / `tracewell` (project `proj_dev`)
+   - `$WEB_URL/demo`, which signs in as `dev@tracewell.local` automatically (project `proj_dev`) and opens `/overview`
    - `$WEB_URL/integrity`
    - `$WEB_URL/alerts`
    - `$GRAFANA_URL` (Tracewell dashboard, last 15m, 5s auto-refresh)

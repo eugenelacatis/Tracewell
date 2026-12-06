@@ -23,7 +23,7 @@ export function ProjectSwitcher({
 
   return (
     <form ref={formRef} action={switchProjectAction} className="project-switcher">
-      <input type="hidden" name="returnTo" value={pathname || "/"} />
+      <input type="hidden" name="returnTo" value={pathname || "/overview"} />
       <label htmlFor="tw-project-select" className="sr-only">
         Active project
       </label>

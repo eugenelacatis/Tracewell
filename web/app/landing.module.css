@@ -1,0 +1,949 @@
+/* Landing page. Scoped with a CSS module so none of it reaches the dashboard.
+   Sizes are in px because globals.css sets the root font-size to 14px for the dashboard.
+
+   Look: true black, white type set tight, grey for everything secondary, thin hairlines and one
+   panel vocabulary (hero ribbon, diagrams, code window). Colour only where it carries meaning:
+   --gap is a missing or refused batch, --accent is a replayed or marked one, --ok is stored.
+
+   Motion: one authored moment, the hero entrance (CSS only, so it never waits on a script). After
+   that the page is still apart from hover and focus states and the optional inertial scroll. */
+
+.page {
+  --bg: #000;
+  --surface: #0a0a0a;
+  --raised: #161616;
+  --raised-hover: #202020;
+  --bar: #262626;
+  --line: #1c1c1c;
+  --line-strong: #2a2a2a;
+  --text: #f4f4f5;
+  --muted: #a1a1aa;
+  --faint: #8a8a93;
+  --accent: #7c85ff;
+  --ok: #4ade80;
+  --gap: #ef6b5f;
+
+  --sans: var(--font-geist), system-ui, sans-serif;
+  --mono: var(--font-geist-mono), var(--font-mono), ui-monospace, monospace;
+  --ease: cubic-bezier(0.16, 1, 0.3, 1);
+
+  --s2: 8px;
+  --s3: 12px;
+  --s4: 16px;
+  --s5: 24px;
+  --s6: 32px;
+  --s7: 48px;
+  --s8: 80px;
+  --s9: 144px;
+
+  --header: 64px;
+
+  min-height: 100vh;
+  background: var(--bg);
+  color: var(--text);
+  color-scheme: dark;
+  font-family: var(--sans);
+  font-size: 17px;
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  overflow-wrap: break-word;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.page a,
+.page button,
+.page summary {
+  touch-action: manipulation;
+}
+
+.page ::selection {
+  background: rgba(124, 133, 255, 0.4);
+  color: #fff;
+}
+
+.page a {
+  color: var(--text);
+  text-decoration: underline;
+  text-decoration-color: rgba(244, 244, 245, 0.55);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 4px;
+  transition: text-decoration-color 160ms ease, color 160ms ease, background-color 200ms ease,
+    transform 200ms var(--ease);
+}
+
+.page a:hover {
+  text-decoration-color: var(--text);
+}
+
+.page a:focus-visible,
+.page summary:focus-visible,
+.page button:focus-visible,
+.page pre:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+  border-radius: 6px;
+}
+
+.page p {
+  margin: 0;
+}
+
+/* globals.css gives the dashboard's <main> a max width and padding; the landing page is full-bleed. */
+.page .main {
+  max-width: none;
+  margin: 0;
+  padding: 0;
+}
+
+/* The smooth-scroll wrapper. GSAP pins it to the viewport while it runs, so it carries the page
+   background itself. */
+.scroller {
+  background: var(--bg);
+}
+
+.wrap {
+  max-width: 1240px;
+  margin: 0 auto;
+  padding: 0 max(var(--s6), env(safe-area-inset-right)) 0 max(var(--s6), env(safe-area-inset-left));
+}
+
+/* Skip link: off-screen until a keyboard user tabs to it. */
+.page .skip {
+  position: fixed;
+  top: var(--s3);
+  left: var(--s3);
+  z-index: 20;
+  padding: 10px 16px;
+  border-radius: 8px;
+  background: var(--text);
+  color: var(--bg);
+  font-size: 15px;
+  font-weight: 500;
+  text-decoration: none;
+  transform: translateY(-200%);
+}
+
+.page .skip:focus-visible {
+  transform: none;
+}
+
+/* Header: fixed and outside the smooth-scrolled content, so it never lags. Solid, not glass. */
+.top {
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 10;
+  height: var(--header);
+  background: rgba(0, 0, 0, 0.94);
+  border-bottom: 1px solid var(--line);
+  animation: fade 700ms ease both;
+}
+
+.topInner {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  height: 100%;
+}
+
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.03em;
+}
+
+.mark {
+  flex: none;
+  color: var(--text);
+}
+
+.nav {
+  display: flex;
+  align-items: center;
+  gap: var(--s5);
+}
+
+.page .topLink {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+  color: var(--muted);
+  font-size: 15px;
+  text-decoration: none;
+}
+
+.page .topLink:hover {
+  color: var(--text);
+}
+
+.page .navCta {
+  padding: 8px 14px;
+  border-radius: 8px;
+  background: var(--text);
+  color: var(--bg);
+  font-size: 14px;
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.page .navCta:hover {
+  background: #fff;
+  transform: translateY(-1px);
+}
+
+.page .navCta:active {
+  transform: scale(0.97);
+}
+
+/* Hero */
+.hero {
+  padding: calc(var(--header) + 128px) 0 var(--s8);
+}
+
+.headline {
+  max-width: 12em;
+  margin: 0;
+  font-size: clamp(46px, 7vw, 96px);
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: -0.04em;
+  text-wrap: balance;
+}
+
+/* Each word rises out of a blur, staggered. Words stay inline-block so the heading still wraps
+   and reads as one sentence. */
+.word {
+  display: inline-block;
+  animation: rise 1100ms var(--ease) both;
+  animation-delay: calc(120ms + var(--w, 0) * 55ms);
+}
+
+.page .lede {
+  max-width: 34em;
+  margin: var(--s6) 0 var(--s7);
+  color: var(--muted);
+  font-size: 21px;
+  line-height: 1.5;
+  letter-spacing: -0.01em;
+}
+
+.page .stack {
+  margin-top: var(--s7);
+  color: var(--faint);
+  font-size: 15px;
+}
+
+.ribbonSlot {
+  margin-top: 112px;
+}
+
+/* The rest of the entrance follows the headline in one sequence, each step a beat apart. */
+.in1,
+.in2,
+.in3,
+.in4 {
+  animation: rise 1000ms var(--ease) both;
+}
+
+.in1 {
+  animation-delay: 560ms;
+}
+
+.in2 {
+  animation-delay: 680ms;
+}
+
+.in3 {
+  animation-delay: 780ms;
+}
+
+.in4 {
+  animation-delay: 880ms;
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(0.35em);
+    filter: blur(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+    filter: blur(0);
+  }
+}
+
+@keyframes fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* Buttons */
+.ctas {
+  display: grid;
+  gap: var(--s4);
+  justify-items: start;
+}
+
+.ctaRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s3);
+}
+
+.btnPrimary,
+.btnSecondary {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 52px;
+  padding: 0 24px;
+  border-radius: 12px;
+  font-size: 17px;
+  font-weight: 500;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+}
+
+.page .btnPrimary {
+  background: var(--text);
+  color: var(--bg);
+  text-decoration: none;
+}
+
+.page .btnPrimary:hover {
+  background: #fff;
+  transform: translateY(-2px);
+}
+
+.page .btnSecondary {
+  background: var(--raised);
+  color: var(--text);
+  text-decoration: none;
+}
+
+.page .btnSecondary:hover {
+  background: var(--raised-hover);
+  transform: translateY(-2px);
+}
+
+.page .btnPrimary:active,
+.page .btnSecondary:active {
+  transform: translateY(0) scale(0.98);
+  transition-duration: 80ms;
+}
+
+.arrow {
+  flex: none;
+  transition: transform 260ms var(--ease);
+}
+
+.btnPrimary:hover .arrow,
+.finalLink a:hover .arrow {
+  transform: translateX(4px);
+}
+
+.ctaNote {
+  color: var(--faint);
+  font-size: 14px;
+}
+
+/* Proof: a measurement log. Each entry is a reading and what it was measured on. */
+.proof {
+  padding: var(--s8) 0 0;
+}
+
+.ledger {
+  margin: 0;
+  border-top: 1px solid var(--line-strong);
+}
+
+.entry {
+  display: grid;
+  grid-template-columns: minmax(220px, 3fr) minmax(0, 9fr);
+  align-items: baseline;
+  gap: var(--s5);
+  padding: 22px 0;
+  border-bottom: 1px solid var(--line-strong);
+}
+
+.figure {
+  font-size: clamp(30px, 3.4vw, 44px);
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: -0.035em;
+  font-variant-numeric: tabular-nums;
+}
+
+.entryLabel {
+  margin: 0;
+  max-width: 34em;
+  color: var(--muted);
+  font-size: 18px;
+  line-height: 1.45;
+}
+
+.footnote {
+  color: var(--faint);
+  font-size: 14px;
+}
+
+.page .footnote {
+  margin-top: var(--s4);
+}
+
+.page .footnote a {
+  color: var(--muted);
+}
+
+.page .footnote a:hover {
+  color: var(--text);
+}
+
+/* Sections: layouts vary on purpose (split, lead plus rows, window plus list, split). */
+.section {
+  padding: var(--s9) 0 0;
+}
+
+.h2 {
+  max-width: 13em;
+  margin: 0;
+  font-size: clamp(34px, 4.2vw, 56px);
+  font-weight: 600;
+  line-height: 1.04;
+  letter-spacing: -0.035em;
+  text-wrap: balance;
+}
+
+.h2Wide {
+  max-width: 17em;
+}
+
+.h3 {
+  margin: 0 0 var(--s3);
+  font-size: 24px;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+}
+
+.split {
+  display: grid;
+  grid-template-columns: minmax(0, 6fr) minmax(0, 6fr);
+  gap: var(--s7);
+  align-items: start;
+}
+
+.prose {
+  display: grid;
+  gap: var(--s5);
+  max-width: 34em;
+  color: var(--muted);
+  font-size: 19px;
+  line-height: 1.6;
+}
+
+.inlineCode {
+  padding: 2px 6px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 0.82em;
+}
+
+/* What you get: one lead argument, then two mechanisms, each drawn beside its explanation. */
+.lead {
+  display: grid;
+  grid-template-columns: minmax(0, 6fr) minmax(0, 6fr);
+  gap: var(--s7);
+  padding-bottom: var(--s8);
+}
+
+.leadProof {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s3);
+  padding-top: var(--s5);
+  border-top: 1px solid var(--line-strong);
+  color: var(--ok);
+  font-size: 16px;
+  line-height: 1.5;
+}
+
+.check {
+  flex: none;
+  margin-top: 3px;
+}
+
+.points {
+  border-top: 1px solid var(--line-strong);
+}
+
+.point {
+  display: grid;
+  grid-template-columns: minmax(0, 6fr) minmax(0, 6fr);
+  gap: var(--s7);
+  align-items: center;
+  padding: var(--s8) 0;
+  border-bottom: 1px solid var(--line-strong);
+}
+
+.pointFlip > :first-child {
+  order: 2;
+}
+
+.pointText {
+  max-width: 32em;
+}
+
+.pointText p {
+  color: var(--muted);
+  font-size: 17px;
+}
+
+/* How it works */
+.how {
+  display: grid;
+  grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+  gap: var(--s7);
+  margin-top: var(--s7);
+  align-items: start;
+}
+
+/* Code window: bordered panel with a tab bar and line numbers. */
+.window {
+  overflow: hidden;
+  border: 1px solid var(--line-strong);
+  border-radius: 16px;
+  background: var(--surface);
+  transition: border-color 220ms ease;
+}
+
+.window:hover {
+  border-color: #3d3d44;
+}
+
+.windowBar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 8px;
+  border-bottom: 1px solid var(--line);
+}
+
+.windowTab {
+  padding: 6px 12px;
+  border-radius: 8px;
+  background: var(--raised);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 13px;
+}
+
+.copy {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+  padding: 6px 12px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+  transition: color 160ms ease, background-color 160ms ease, transform 160ms var(--ease);
+}
+
+.copy:hover {
+  background: var(--raised);
+  color: var(--text);
+}
+
+.copy:active {
+  transform: scale(0.96);
+}
+
+.code {
+  margin: 0;
+  padding: var(--s5) var(--s5) var(--s5) 0;
+  overflow-x: auto;
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 14px;
+  line-height: 1.85;
+  counter-reset: line;
+}
+
+.codeLine {
+  display: block;
+  min-height: 1.85em;
+  white-space: pre;
+  counter-increment: line;
+}
+
+/* Line numbers sit in generated content, so selecting the code copies only the code. */
+.codeLine::before {
+  content: counter(line);
+  display: inline-block;
+  width: 56px;
+  padding-right: var(--s5);
+  color: var(--faint);
+  text-align: right;
+  user-select: none;
+}
+
+.codeKw {
+  color: #c4c8ff;
+}
+
+.codeStr {
+  color: #86efac;
+}
+
+.codeNum {
+  color: #fdba74;
+}
+
+.codeComment {
+  color: var(--faint);
+}
+
+.steps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: step;
+  border-top: 1px solid var(--line-strong);
+}
+
+.step {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr);
+  padding: var(--s5) 0;
+  border-bottom: 1px solid var(--line-strong);
+  counter-increment: step;
+}
+
+/* The sequence carries meaning here (wrap, ingest, check), so these numbers stay. */
+.step::before {
+  content: counter(step, decimal-leading-zero);
+  grid-row: 1 / span 2;
+  padding-top: 4px;
+  color: var(--faint);
+  font-family: var(--mono);
+  font-size: 13px;
+  transition: color 200ms ease;
+}
+
+.step:hover::before {
+  color: var(--accent);
+}
+
+.step p {
+  color: var(--muted);
+  font-size: 16px;
+}
+
+/* Cost and FAQ */
+.offer {
+  display: grid;
+  gap: var(--s7);
+}
+
+.offerText {
+  max-width: 34em;
+  color: var(--muted);
+  font-size: 19px;
+  line-height: 1.6;
+}
+
+.faq {
+  border-top: 1px solid var(--line-strong);
+}
+
+.faqItem {
+  border-bottom: 1px solid var(--line-strong);
+}
+
+.faqQ {
+  position: relative;
+  padding: 20px var(--s7) 20px 0;
+  color: var(--text);
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  cursor: pointer;
+  list-style: none;
+  transition: color 160ms ease;
+}
+
+.faqQ:hover {
+  color: #fff;
+}
+
+.faqQ::-webkit-details-marker {
+  display: none;
+}
+
+/* A plus that turns into a minus when the answer opens. */
+.faqQ::before,
+.faqQ::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  width: 12px;
+  height: 1.5px;
+  background: var(--muted);
+  transition: transform 260ms var(--ease), background-color 160ms ease;
+}
+
+.faqQ:hover::before,
+.faqQ:hover::after {
+  background: var(--text);
+}
+
+.faqQ::after {
+  transform: rotate(90deg);
+}
+
+.faqItem[open] .faqQ::after {
+  transform: rotate(0deg);
+}
+
+.faqA {
+  max-width: 34em;
+  padding: 0 0 var(--s5);
+  color: var(--muted);
+  font-size: 16px;
+}
+
+/* Final call to action: the hero's headline scale, closing the page. */
+.final {
+  margin-top: var(--s9);
+  padding: var(--s9) 0;
+  border-top: 1px solid var(--line);
+}
+
+.finalTitle {
+  max-width: 12em;
+  margin: 0 0 var(--s5);
+  font-size: clamp(42px, 6.2vw, 88px);
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: -0.04em;
+  text-wrap: balance;
+}
+
+.finalBody {
+  max-width: 36em;
+  color: var(--muted);
+  font-size: 19px;
+}
+
+.page .finalBody {
+  margin-bottom: var(--s6);
+}
+
+.finalLink {
+  font-size: 15px;
+}
+
+.page .finalLink {
+  margin-top: var(--s6);
+}
+
+.page .finalLink a {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+  color: var(--muted);
+  text-decoration: none;
+}
+
+.page .finalLink a:hover {
+  color: var(--text);
+}
+
+.footer {
+  padding: var(--s6) 0;
+  border-top: 1px solid var(--line);
+  color: var(--faint);
+  font-size: 14px;
+}
+
+.footerInner {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--s3);
+}
+
+.footerBrand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.footerBrand .mark {
+  color: var(--faint);
+}
+
+.page .footer a {
+  color: var(--muted);
+  text-decoration: none;
+}
+
+.page .footer a:hover {
+  color: var(--text);
+}
+
+@media (max-width: 900px) {
+  .split,
+  .lead,
+  .how,
+  .point {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--s6);
+  }
+
+  .pointFlip > :first-child {
+    order: 0;
+  }
+
+  .point {
+    padding: var(--s7) 0;
+  }
+
+  .entry {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--s3);
+  }
+
+  .section {
+    padding-top: 112px;
+  }
+
+  .final {
+    margin-top: 112px;
+    padding: 112px 0;
+  }
+
+  .hero {
+    padding-top: calc(var(--header) + 72px);
+  }
+
+  .ribbonSlot {
+    margin-top: var(--s8);
+  }
+}
+
+@media (max-width: 560px) {
+  .wrap {
+    padding: 0 max(var(--s5), env(safe-area-inset-right)) 0 max(var(--s5), env(safe-area-inset-left));
+  }
+
+  .page .navCta {
+    display: none;
+  }
+
+  .lede {
+    font-size: 18px;
+  }
+
+  .prose,
+  .offerText,
+  .finalBody {
+    font-size: 17px;
+  }
+
+  .entryLabel {
+    font-size: 16px;
+  }
+
+  .btnPrimary,
+  .btnSecondary {
+    min-height: 48px;
+    padding: 0 20px;
+    font-size: 16px;
+  }
+
+  .code {
+    font-size: 12.5px;
+  }
+
+  .codeLine::before {
+    width: 40px;
+    padding-right: var(--s4);
+  }
+}
+
+/* Touch targets: at least 44px on coarse pointers. */
+@media (pointer: coarse) {
+  .page .topLink,
+  .copy {
+    min-height: 44px;
+  }
+
+  .page .topLink {
+    padding: 0 var(--s2);
+    margin-right: calc(var(--s2) * -1);
+  }
+
+  .faqQ {
+    padding-top: 22px;
+    padding-bottom: 22px;
+  }
+}
+
+/* Hover lift is a pointer affordance; touch devices skip it so taps don't leave things raised. */
+@media (hover: none) {
+  .page .btnPrimary:hover,
+  .page .btnSecondary:hover,
+  .page .navCta:hover {
+    transform: none;
+  }
+
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .top,
+  .word,
+  .in1,
+  .in2,
+  .in3,
+  .in4 {
+    animation: none;
+  }
+
+  .page a,
+  .arrow,
+  .copy,
+  .window,
+  .step::before,
+  .faqQ,
+  .faqQ::before,
+  .faqQ::after {
+    transition: none;
+  }
+
+  .page .btnPrimary:hover,
+  .page .btnSecondary:hover,
+  .page .navCta:hover,
+  .btnPrimary:hover .arrow,
+  .finalLink a:hover .arrow {
+    transform: none;
+  }
+}

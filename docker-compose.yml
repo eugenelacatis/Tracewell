@@ -240,6 +240,13 @@ services:
     environment:
       # The dashboard's server code calls the gateway. The browser never does (see docs/contracts/README.md).
       WEB_QUERY_URL: http://gateway:8080
+      # Public demo: /demo signs visitors in as the seeded dev user, so nobody sees a login form.
+      # These are the local seed credentials from deploy/migrations/postgres/002_round2.sql, not a secret.
+      WEB_DEMO_MODE: "true"
+      WEB_DEMO_EMAIL: dev@tracewell.local
+      WEB_DEMO_PASSWORD: tracewell
+      # Optional link to the recorded demo; the landing page hides that button while it's unset.
+      WEB_DEMO_VIDEO_URL: ""
     depends_on:
       query: { condition: service_healthy }
 

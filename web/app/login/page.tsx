@@ -11,7 +11,7 @@ export default async function LoginPage(): Promise<ReactNode> {
     // Render login page even if gateway is starting up; submitting shows a clear error.
   }
   if (existing) {
-    redirect("/");
+    redirect("/overview");
   }
 
   return (

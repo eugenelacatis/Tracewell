@@ -10,6 +10,7 @@ import {
   SESSION_COOKIE,
   SESSION_MAX_AGE_SECONDS,
 } from "@/lib/cookies";
+import { isDemoMode } from "@/lib/demo";
 import {
   createAlertRule,
   createAPIKey,
@@ -34,6 +35,9 @@ export interface APIKeyActionState {
   error?: string;
   createdKey?: CreatedAPIKey;
 }
+
+// Visitors share one demo account, so actions that hand out credentials or change the org are off.
+const DEMO_LOCKED = "Creating projects and API keys is turned off in the public demo.";
 
 function errorMessage(err: unknown): string {
   if (err instanceof QueryError) return err.message;
@@ -73,10 +77,12 @@ export async function loginAction(
     // Project selection resolves cleanly on the next request.
   }
 
-  redirect("/");
+  redirect("/overview");
 }
 
 export async function logoutAction(): Promise<void> {
+  // The demo has no sign-in form to return to; /demo would sign the visitor straight back in.
+  if (isDemoMode()) redirect("/");
   const store = await cookies();
   const token = store.get(SESSION_COOKIE)?.value;
   if (token) {
@@ -94,13 +100,13 @@ export async function logoutAction(): Promise<void> {
 export async function switchProjectAction(formData: FormData): Promise<void> {
   const ctx = await requireAuth();
   const projectId = String(formData.get("projectId") ?? "").trim();
-  const returnTo = String(formData.get("returnTo") ?? "/").trim();
+  const returnTo = String(formData.get("returnTo") ?? "/overview").trim();
   if (ctx.allProjects.some((p) => p.id === projectId)) {
     const store = await cookies();
     store.set(PROJECT_COOKIE, projectId, cookieOptions(PROJECT_MAX_AGE_SECONDS));
   }
   revalidatePath("/", "layout");
-  const safePath = returnTo.startsWith("/") && !returnTo.startsWith("//") ? returnTo : "/";
+  const safePath = returnTo.startsWith("/") && !returnTo.startsWith("//") ? returnTo : "/overview";
   redirect(safePath);
 }
 
@@ -108,6 +114,7 @@ export async function createProjectAction(
   _prev: ActionState,
   formData: FormData,
 ): Promise<ActionState> {
+  if (isDemoMode()) return { error: DEMO_LOCKED };
   const orgId = String(formData.get("orgId") ?? "").trim();
   const name = String(formData.get("name") ?? "").trim();
   if (!orgId || !name) {
@@ -213,6 +220,7 @@ export async function createAPIKeyAction(
   _prev: APIKeyActionState,
   formData: FormData,
 ): Promise<APIKeyActionState> {
+  if (isDemoMode()) return { error: DEMO_LOCKED };
   const ctx = await requireAuth();
   if (!ctx.activeProject) {
     return { error: "Select or create a project first." };
@@ -232,6 +240,7 @@ export async function createAPIKeyAction(
 }
 
 export async function revokeAPIKeyAction(formData: FormData): Promise<void> {
+  if (isDemoMode()) return;
   const ctx = await requireAuth();
   const id = String(formData.get("id") ?? "").trim();
   if (!ctx.activeProject || !id) return;

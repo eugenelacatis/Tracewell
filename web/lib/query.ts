@@ -6,6 +6,7 @@ import { cache } from "react";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { PROJECT_COOKIE, SESSION_COOKIE } from "./cookies";
+import { signInPath } from "./demo";
 import type {
   AlertChannel,
   AlertEventList,
@@ -146,11 +147,11 @@ export const resolveOptionalAuth = cache(async (): Promise<AuthContext | null> =
   };
 });
 
-// requireAuth redirects unauthenticated requests to /login.
+// requireAuth redirects unauthenticated requests to /login, or to /demo in public demo mode.
 export async function requireAuth(): Promise<AuthContext> {
   const ctx = await resolveOptionalAuth();
   if (!ctx) {
-    redirect("/login");
+    redirect(signInPath());
   }
   return ctx;
 }
@@ -168,7 +169,7 @@ async function projectRequest<T>(path: string, init: RequestInit = {}): Promise<
     });
   } catch (err) {
     if (err instanceof QueryError && err.status === 401) {
-      redirect("/login");
+      redirect(signInPath());
     }
     throw err;
   }

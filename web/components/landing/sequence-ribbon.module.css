@@ -1,0 +1,308 @@
+/* The one animated moment in the hero. Base styles are the final state, so reduced motion (and
+   anything that skips the animation) shows the replayed, contiguous run.
+   Colours come from the landing page's tokens: --ok stored, --gap missing, --accent replayed. */
+
+/* A bordered panel, like the page's code window. */
+.ribbon {
+  margin: 0;
+  overflow: hidden;
+  border: 1px solid var(--line-strong);
+  border-radius: 16px;
+  background: var(--surface);
+}
+
+.meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  font-family: var(--font-geist-mono), var(--font-mono), monospace;
+  font-size: 13px;
+}
+
+.status {
+  display: grid;
+  text-align: right;
+}
+
+.statusGap,
+.statusOk {
+  grid-area: 1 / 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.statusGap::before,
+.statusOk::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.statusGap {
+  color: var(--gap);
+  opacity: 0;
+  visibility: hidden;
+  animation: status-gap 3.6s linear both;
+  animation-delay: var(--t0, 0ms);
+}
+
+.statusOk {
+  color: var(--ok);
+  animation: status-ok 3.6s linear both;
+  animation-delay: var(--t0, 0ms);
+}
+
+.track {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 8px;
+  padding: 36px 20px 44px;
+}
+
+.cell {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  place-items: center;
+  height: 84px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: var(--bar);
+  color: var(--text);
+  font-family: var(--font-geist-mono), var(--font-mono), monospace;
+  font-size: 20px;
+  font-variant-numeric: tabular-nums;
+  animation: arrive 360ms cubic-bezier(0.2, 0.7, 0.2, 1) both;
+  animation-delay: calc(var(--t0, 0ms) + var(--i) * 80ms);
+}
+
+/* Hatch layer for the replayed batch; fades in when the replay runs. */
+.gap::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background: repeating-linear-gradient(-45deg, var(--accent) 0 1.5px, transparent 1.5px 8px);
+  animation: hatch 3.6s linear both;
+  animation-delay: inherit;
+}
+
+/* Measuring bracket under the replayed batch. */
+.gap::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -18px;
+  height: 9px;
+  border-left: 1px solid var(--accent);
+  border-right: 1px solid var(--accent);
+  background: linear-gradient(var(--accent), var(--accent)) center / 100% 1px no-repeat;
+  animation: hatch 3.6s linear both;
+  animation-delay: inherit;
+}
+
+/* Final state of the missing batch: replayed, hatched in the accent colour. */
+.gap {
+  border-color: var(--accent);
+  background: transparent;
+  color: var(--text);
+  animation: gap-then-replay 3.6s linear both;
+  animation-delay: calc(var(--t0, 0ms) + var(--i) * 80ms);
+}
+
+.foot {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  padding: 12px 20px;
+  border-top: 1px solid var(--line);
+}
+
+.cmd {
+  color: var(--accent);
+  font-family: var(--font-geist-mono), var(--font-mono), monospace;
+  font-size: 13px;
+  animation: cmd 3.6s linear both;
+  animation-delay: var(--t0, 0ms);
+}
+
+.again {
+  border: 0;
+  padding: 6px 0;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+  transition: color 160ms ease, transform 160ms ease;
+}
+
+.again:hover {
+  color: var(--text);
+}
+
+.again:active {
+  transform: scale(0.97);
+}
+
+.again:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+  border-radius: 4px;
+}
+
+@keyframes arrive {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* The gap arrives as an empty dashed slot, stays open, then fills when the replay runs. */
+@keyframes gap-then-replay {
+  0% {
+    opacity: 0;
+    transform: translateY(10px);
+    border-color: var(--gap);
+    border-style: dashed;
+    color: var(--gap);
+  }
+  16%,
+  72% {
+    opacity: 1;
+    transform: none;
+    border-color: var(--gap);
+    border-style: dashed;
+    color: var(--gap);
+  }
+  84%,
+  100% {
+    opacity: 1;
+    transform: none;
+    border-color: var(--accent);
+    border-style: solid;
+    color: var(--text);
+  }
+}
+
+@keyframes hatch {
+  0%,
+  74% {
+    opacity: 0;
+  }
+  86%,
+  100% {
+    opacity: 1;
+  }
+}
+
+/* Opacity alone runs on the compositor; pairing it with visibility keeps the labels on the same
+   main-thread clock as the cells, and hides the label that isn't showing from hit-testing. */
+@keyframes status-gap {
+  0%,
+  12% {
+    opacity: 0;
+    visibility: hidden;
+  }
+  18%,
+  74% {
+    opacity: 1;
+    visibility: visible;
+  }
+  80%,
+  100% {
+    opacity: 0;
+    visibility: hidden;
+  }
+}
+
+@keyframes status-ok {
+  0%,
+  80% {
+    opacity: 0;
+    visibility: hidden;
+  }
+  88%,
+  100% {
+    opacity: 1;
+    visibility: visible;
+  }
+}
+
+@keyframes cmd {
+  0%,
+  58% {
+    opacity: 0;
+    visibility: hidden;
+  }
+  64%,
+  100% {
+    opacity: 1;
+    visibility: visible;
+  }
+}
+
+@media (max-width: 640px) {
+  .track {
+    grid-template-columns: repeat(9, minmax(0, 1fr));
+    gap: 5px;
+    padding: 28px 14px 36px;
+  }
+
+  .cell {
+    height: 56px;
+    border-radius: 6px;
+    font-size: 15px;
+  }
+
+  .cell:nth-child(n + 10) {
+    display: none;
+  }
+
+  .meta,
+  .foot {
+    padding-left: 14px;
+    padding-right: 14px;
+  }
+
+  .meta {
+    font-size: 12px;
+  }
+}
+
+@media (pointer: coarse) {
+  .again {
+    min-height: 44px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cell,
+  .gap,
+  .gap::before,
+  .gap::after,
+  .statusGap,
+  .statusOk,
+  .cmd {
+    animation: none;
+  }
+
+  .again {
+    display: none;
+  }
+}
