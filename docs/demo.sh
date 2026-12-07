@@ -11,8 +11,11 @@
 #   ./docs/demo.sh bg3-log      # show the background Beat 3's output (before/after offsets)
 #   ./docs/demo.sh evals-lag    # print the eval workers' backlog on traces.raw
 #   ./docs/demo.sh clear-evals  # skip that backlog now instead of waiting for it to drain
+#   ./docs/demo.sh alerter-lag  # print the alerter's backlog on traces.raw
+#   ./docs/demo.sh clear-alerter  # skip the alerter's backlog (Beat 6 does this by itself when it is behind)
 #
 # Optional overrides:
+#   ALERTER_LAG_MAX=100   (Beat 6 clears the alerter's backlog when it is above this many messages)
 #   NS=tracewell  KUBE_CONTEXT=tracewell-eks  GATEWAY_URL=http://...:8080  WEB_URL=http://...
 #   EVALS_LAG_MAX=500  EVALS_WAIT_TIMEOUT=600   (Beat 2's evals-backlog gate)
 #   EVALS_GATE=ask      ask wait/clear/skip instead of clearing the backlog automatically
@@ -168,6 +171,74 @@ cmd_clear_evals() {
   "${K[@]}" scale deploy/evals --replicas="$replicas" >/dev/null
   "${K[@]}" rollout status deploy/evals --timeout=180s >/dev/null
   info "Evals lag after: $(evals_lag)"
+}
+
+# Beat 6 needs the alerter to see the new traces right away. It evaluates 60s windows by each span's own
+# start time, so a backlog from Beats 2-4 would be processed too late to count and the alert would never fire.
+ALERTER_LAG_MAX="${ALERTER_LAG_MAX:-100}"    # lag (messages) at or below this counts as caught up
+
+# Prints total consumer-group lag of `alerter` on traces.raw (an integer), or "?" if Kafka can't be read.
+alerter_lag() {
+  local out b
+  for b in 0 1 2; do
+    if out="$("${K[@]}" exec "tracewell-dual-role-${b}" -- /opt/kafka/bin/kafka-consumer-groups.sh \
+      --bootstrap-server localhost:9092 --describe --group alerter 2>/dev/null)"; then
+      printf '%s\n' "$out" | awk '$2=="traces.raw" && $6 ~ /^[0-9]+$/ {s+=$6; n++} END{ if (n) print s; else print "?" }'
+      return
+    fi
+  done
+  echo "?"
+}
+
+# Skips the alerter's backlog: scales it to 0 (a group must be inactive to be reset), moves the group to the
+# end of traces.raw, then restores the replica count. Old messages could never fire a 60s alert anyway.
+cmd_clear_alerter() {
+  banner "Clear alerter backlog"
+  local replicas b i done_reset=0
+  info "Alerter lag before: $(alerter_lag)"
+  replicas="$("${K[@]}" get deploy alerter -o jsonpath='{.spec.replicas}' 2>/dev/null || true)"
+  replicas="${replicas:-1}"
+  [ "$replicas" -gt 0 ] 2>/dev/null || replicas=1
+
+  info "Scaling alerter to 0..."
+  "${K[@]}" scale deploy/alerter --replicas=0 >/dev/null
+  "${K[@]}" wait --for=delete pod -l app=alerter --timeout=120s >/dev/null 2>&1 || true
+  # Kafka needs a moment to drop the departed member before it allows a reset.
+  for i in 1 2 3 4 5 6; do
+    for b in 0 1 2; do
+      if "${K[@]}" exec "tracewell-dual-role-${b}" -- /opt/kafka/bin/kafka-consumer-groups.sh \
+        --bootstrap-server localhost:9092 --group alerter --topic traces.raw \
+        --reset-offsets --to-latest --execute >/dev/null 2>&1; then
+        done_reset=1
+        break 2
+      fi
+    done
+    sleep 5
+  done
+
+  info "Scaling alerter back to ${replicas}..."
+  "${K[@]}" scale deploy/alerter --replicas="$replicas" >/dev/null
+  "${K[@]}" rollout status deploy/alerter --timeout=180s >/dev/null
+  if [ "$done_reset" -ne 1 ]; then
+    warn "Could not reset the alerter's offsets; the alert may not fire. Check the Kafka brokers."
+  fi
+  info "Alerter lag after: $(alerter_lag)"
+}
+
+# Beat 6 gate. Caught up -> continue. Backlog -> clear it automatically so nothing can stall on stage.
+ensure_alerter_caught_up() {
+  local lag
+  lag="$(alerter_lag)"
+  if [ "$lag" = "?" ]; then
+    warn "Could not read the alerter's lag (are the Kafka brokers running?). Continuing anyway."
+    return
+  fi
+  info "Alerter backlog: ${lag} messages (caught up is <= ${ALERTER_LAG_MAX})"
+  if [ "$lag" -le "$ALERTER_LAG_MAX" ]; then
+    return
+  fi
+  warn "The alerter is still working through earlier load, so it would see the new traces too late to alert."
+  cmd_clear_alerter
 }
 
 # Beat 2 gate. Quiet -> continue. Backlog -> ask: wait for the drain, clear it, or skip.
@@ -410,6 +481,8 @@ beat_6() {
   discover_urls
   banner "Beat 6: Sliding-Window Cost Alert & Slack Deep Link"
 
+  ensure_alerter_caught_up
+
   cue "In ${WEB_URL}/alerts, confirm a cost_usd rule is enabled (threshold 0, window 60s, cooldown 60s, channel slack) and wait ~30s for alerter reload."
   pause "Press Enter once the rule is enabled to send 2 traces..."
 
@@ -448,7 +521,9 @@ case "${1:-all}" in
   watch)     cmd_watch ;;
   evals-lag) info "Evals lag on traces.raw: $(evals_lag)" ;;
   clear-evals) cmd_clear_evals ;;
-  bg3)       cmd_bg3 ;;
+  alerter-lag) info "Alerter lag on traces.raw: $(alerter_lag)" ;;
+  clear-alerter) cmd_clear_alerter ;;
+  bg3)     cmd_bg3 ;;
   bg3-log)   cmd_bg3_log ;;
   1)         beat_1 ;;
   2)         beat_2 ;;
@@ -457,10 +532,10 @@ case "${1:-all}" in
   5)         beat_5 ;;
   6)         beat_6 ;;
   -h|--help)
-    sed -n '2,14p' "$0"
+    sed -n '2,16p' "$0"
     ;;
   *)
-    echo "Usage: $0 [all|preflight|grafana|watch|evals-lag|clear-evals|bg3|bg3-log|1|2|3|4|5|6]" >&2
+    echo "Usage: $0 [all|preflight|grafana|watch|evals-lag|clear-evals|alerter-lag|clear-alerter|bg3|bg3-log|1|2|3|4|5|6]" >&2
     exit 1
     ;;
 esac
