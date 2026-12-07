@@ -47,6 +47,7 @@
 ## Beat 3: 12-tenant fan-out across 6 partitions and HPA scale-out (Robbie + Rosnita)
 
 - **Run:** Press Enter (or `./docs/demo.sh 3`)
+- **To save time (optional):** Beat 3's load takes a while for the HPAs to react. Once Beat 2's flood has finished (its two yellow cues have printed), run `./docs/demo.sh bg3` in a spare pane. It runs Beat 3 in the background, so it overlaps with your Beat 2 talking. Then, at the "Start Beat 3" prompt in the main run, type `s` + Enter to skip it. Show the before/after offsets with `./docs/demo.sh bg3-log`. Don't start `bg3` before Beat 2's flood ends: the two loads would interfere, and Beat 2's evals-backlog check would clear Beat 3's backlog.
 - **What the script runs:** Reads `traces.raw` partition offsets from Kafka (`tracewell-dual-role-0`), runs `k6` (`SCENARIO=fanout_load`) across 12 seeded tenants (2 per partition), and prints partition offsets again after load finishes.
 - **Show on screen:**
   - Terminal before/after offsets confirm all 6 partitions advanced evenly.

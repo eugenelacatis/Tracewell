@@ -7,6 +7,8 @@
 #   ./docs/demo.sh 1            # jump straight to Beat 1 (or 2, 3, 4, 5, 6)
 #   ./docs/demo.sh grafana      # run in a separate tab: port-forward Grafana to localhost:3300
 #   ./docs/demo.sh watch        # run in a separate tab: live pods + HPA loop (no brew watch needed)
+#   ./docs/demo.sh bg3          # start Beat 3 in the background (after Beat 2's flood ends); skip it with "s" in the main run
+#   ./docs/demo.sh bg3-log      # show the background Beat 3's output (before/after offsets)
 #   ./docs/demo.sh evals-lag    # print the eval workers' backlog on traces.raw
 #   ./docs/demo.sh clear-evals  # skip that backlog now instead of waiting for it to drain
 #
@@ -17,6 +19,7 @@
 #   BEAT2_FLOOD_DURATION=10s  BEAT2_PROBE_P95_MS=1000   (Beat 2 flood length and the probe's p95 limit)
 set -euo pipefail
 
+SELF="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
 cd "$(dirname "$0")/.."
 
 NS="${NS:-tracewell}"
@@ -27,6 +30,9 @@ if [ -z "${KUBE_CONTEXT:-}" ]; then
     KUBE_CONTEXT="$(kubectl config current-context 2>/dev/null || true)"
   fi
 fi
+
+BG3_LOG="${TMPDIR:-/tmp}/tracewell-beat3.log"
+BG3_PID="${TMPDIR:-/tmp}/tracewell-beat3.pid"
 
 K=(kubectl)
 if [ -n "${KUBE_CONTEXT:-}" ]; then
@@ -55,6 +61,17 @@ pause() {
   local prompt="${1:-Press Enter to continue...}"
   printf '\n%s%s%s ' "$BOLD" "$prompt" "$RESET"
   read -r _
+}
+
+# Like pause, but typing s (then Enter) skips the beat. Returns 1 when skipped.
+pause_skippable() {
+  local prompt="$1" answer
+  printf '\n%s%s%s ' "$BOLD" "$prompt" "$RESET"
+  read -r answer
+  case "$answer" in
+    s|S) return 1 ;;
+    *)   return 0 ;;
+  esac
 }
 
 discover_urls() {
@@ -329,6 +346,33 @@ beat_3() {
   cue "In Grafana: show consumer-group lag rise under load and drain back to 0."
 }
 
+# Runs Beat 3 in the background so you can talk through Beat 2's results while its load runs. Start it only
+# after Beat 2's flood has finished (running them together muddies Beat 2 and its evals-backlog gate would
+# clear Beat 3's backlog). Skip Beat 3 in the main run with "s" at its prompt.
+cmd_bg3() {
+  if [ -f "$BG3_PID" ] && kill -0 "$(cat "$BG3_PID")" 2>/dev/null; then
+    warn "Beat 3 is already running in the background (pid $(cat "$BG3_PID")). Follow it with: tail -f ${BG3_LOG}"
+    return 1
+  fi
+  nohup "$SELF" 3 >"$BG3_LOG" 2>&1 &
+  echo $! >"$BG3_PID"
+  info "Beat 3 started in the background (pid $!). Log: ${BG3_LOG}"
+  info "Watch the HPAs in Pane 2. Show the before/after offsets with: ./docs/demo.sh bg3-log"
+}
+
+cmd_bg3_log() {
+  if [ ! -f "$BG3_LOG" ]; then
+    warn "No background Beat 3 log yet. Start it with: ./docs/demo.sh bg3"
+    return 1
+  fi
+  if [ -f "$BG3_PID" ] && kill -0 "$(cat "$BG3_PID")" 2>/dev/null; then
+    info "Beat 3 is still running. Showing the log so far:"
+  else
+    info "Beat 3 has finished. Log:"
+  fi
+  cat "$BG3_LOG"
+}
+
 beat_4() {
   discover_urls
   banner "Beat 4: Chaos Test (Kill Kafka Broker, ClickHouse Replica & Redis Mid-Load)"
@@ -383,8 +427,11 @@ run_all() {
   beat_1
   pause "Press Enter to start Beat 2..."
   beat_2
-  pause "Press Enter to start Beat 3..."
-  beat_3
+  if pause_skippable "Press Enter to start Beat 3 (or type s + Enter to skip it if you already ran ./docs/demo.sh bg3)..."; then
+    beat_3
+  else
+    info "Skipped Beat 3. Its output is in ${BG3_LOG} (./docs/demo.sh bg3-log)."
+  fi
   pause "Press Enter to start Beat 4..."
   beat_4
   pause "Press Enter to start Beat 5..."
@@ -401,6 +448,8 @@ case "${1:-all}" in
   watch)     cmd_watch ;;
   evals-lag) info "Evals lag on traces.raw: $(evals_lag)" ;;
   clear-evals) cmd_clear_evals ;;
+  bg3)       cmd_bg3 ;;
+  bg3-log)   cmd_bg3_log ;;
   1)         beat_1 ;;
   2)         beat_2 ;;
   3)         beat_3 ;;
@@ -411,7 +460,7 @@ case "${1:-all}" in
     sed -n '2,14p' "$0"
     ;;
   *)
-    echo "Usage: $0 [all|preflight|grafana|watch|evals-lag|clear-evals|1|2|3|4|5|6]" >&2
+    echo "Usage: $0 [all|preflight|grafana|watch|evals-lag|clear-evals|bg3|bg3-log|1|2|3|4|5|6]" >&2
     exit 1
     ;;
 esac
