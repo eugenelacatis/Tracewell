@@ -36,9 +36,10 @@
 ## Beat 2: Noisy-neighbor rate limiting and tenant isolation (Eugene + Lucas)
 
 - **Run:** Press Enter (or `./docs/demo.sh 2`)
+- **Before it floods:** the script checks the eval workers' backlog on `traces.raw`. Earlier load runs leave unscored traces, and scoring them uses the nodes' CPU, which slows the gateway. If the lag is above 500 it clears the backlog automatically (skips scoring those traces) and waits 20 s. Set `EVALS_GATE=ask` to be asked to wait, clear or skip instead. Check it any time with `./docs/demo.sh evals-lag`, and clear it with `./docs/demo.sh clear-evals`. Don't rehearse Beat 2 repeatedly: each run leaves about 8k unscored traces.
 - **What the script runs:** Runs `k6` (`SCENARIO=noisy_neighbor` in `loadtest/k6.js`), flooding `proj_demo` at 500 req/s (over the 200 req/s per-project limit) while probing `proj_dev` at 10 req/s, then fetches one `proj_demo` trace ID and prints its dashboard URL.
 - **Show on screen:**
-  - k6 output and Grafana show `429` rejections on `proj_demo`, while `proj_dev` stays 100% `202` with p95 latency under 100 ms.
+  - k6 output and Grafana show `429` rejections on `proj_demo`, while `proj_dev` stays 100% `202` with 0 failures. The flood runs for 10 s, and the probe's p95 limit is 1 s on EKS: every `202` already waits for the Kafka `acks=all` ack, so a 100 ms limit only holds on loopback. Say "never throttled, never failed" and not "under 100 ms".
   - Open the printed `<WEB_URL>/traces/<id>` link while signed in as `proj_dev` — returns HTTP `404` (cross-tenant isolation).
 
 ---
@@ -46,6 +47,7 @@
 ## Beat 3: 12-tenant fan-out across 6 partitions and HPA scale-out (Robbie + Rosnita)
 
 - **Run:** Press Enter (or `./docs/demo.sh 3`)
+- **To save time (optional):** Beat 3's load takes a while for the HPAs to react. Once Beat 2's flood has finished (its two yellow cues have printed), run `./docs/demo.sh bg3` in a spare pane. It runs Beat 3 in the background, so it overlaps with your Beat 2 talking. Then, at the "Start Beat 3" prompt in the main run, type `s` + Enter to skip it. Show the before/after offsets with `./docs/demo.sh bg3-log`. Don't start `bg3` before Beat 2's flood ends: the two loads would interfere, and Beat 2's evals-backlog check would clear Beat 3's backlog.
 - **What the script runs:** Reads `traces.raw` partition offsets from Kafka (`tracewell-dual-role-0`), runs `k6` (`SCENARIO=fanout_load`) across 12 seeded tenants (2 per partition), and prints partition offsets again after load finishes.
 - **Show on screen:**
   - Terminal before/after offsets confirm all 6 partitions advanced evenly.

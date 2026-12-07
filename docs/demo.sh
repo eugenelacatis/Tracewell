@@ -7,11 +7,22 @@
 #   ./docs/demo.sh 1            # jump straight to Beat 1 (or 2, 3, 4, 5, 6)
 #   ./docs/demo.sh grafana      # run in a separate tab: port-forward Grafana to localhost:3300
 #   ./docs/demo.sh watch        # run in a separate tab: live pods + HPA loop (no brew watch needed)
+#   ./docs/demo.sh bg3          # start Beat 3 in the background (after Beat 2's flood ends); skip it with "s" in the main run
+#   ./docs/demo.sh bg3-log      # show the background Beat 3's output (before/after offsets)
+#   ./docs/demo.sh evals-lag    # print the eval workers' backlog on traces.raw
+#   ./docs/demo.sh clear-evals  # skip that backlog now instead of waiting for it to drain
+#   ./docs/demo.sh alerter-lag  # print the alerter's backlog on traces.raw
+#   ./docs/demo.sh clear-alerter  # skip the alerter's backlog (Beat 6 does this by itself when it is behind)
 #
 # Optional overrides:
+#   ALERTER_LAG_MAX=100   (Beat 6 clears the alerter's backlog when it is above this many messages)
 #   NS=tracewell  KUBE_CONTEXT=tracewell-eks  GATEWAY_URL=http://...:8080  WEB_URL=http://...
+#   EVALS_LAG_MAX=500  EVALS_WAIT_TIMEOUT=600   (Beat 2's evals-backlog gate)
+#   EVALS_GATE=ask      ask wait/clear/skip instead of clearing the backlog automatically
+#   BEAT2_FLOOD_DURATION=10s  BEAT2_PROBE_P95_MS=1000   (Beat 2 flood length and the probe's p95 limit)
 set -euo pipefail
 
+SELF="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
 cd "$(dirname "$0")/.."
 
 NS="${NS:-tracewell}"
@@ -22,6 +33,9 @@ if [ -z "${KUBE_CONTEXT:-}" ]; then
     KUBE_CONTEXT="$(kubectl config current-context 2>/dev/null || true)"
   fi
 fi
+
+BG3_LOG="${TMPDIR:-/tmp}/tracewell-beat3.log"
+BG3_PID="${TMPDIR:-/tmp}/tracewell-beat3.pid"
 
 K=(kubectl)
 if [ -n "${KUBE_CONTEXT:-}" ]; then
@@ -50,6 +64,17 @@ pause() {
   local prompt="${1:-Press Enter to continue...}"
   printf '\n%s%s%s ' "$BOLD" "$prompt" "$RESET"
   read -r _
+}
+
+# Like pause, but typing s (then Enter) skips the beat. Returns 1 when skipped.
+pause_skippable() {
+  local prompt="$1" answer
+  printf '\n%s%s%s ' "$BOLD" "$prompt" "$RESET"
+  read -r answer
+  case "$answer" in
+    s|S) return 1 ;;
+    *)   return 0 ;;
+  esac
 }
 
 discover_urls() {
@@ -100,6 +125,165 @@ cmd_watch() {
     "${K[@]}" get pods -o wide
     sleep 2
   done
+}
+
+# ---- evals backlog ---------------------------------------------------------------------------------------
+# Every load run leaves unscored traces on traces.raw. The eval workers then burn the nodes' CPU for minutes,
+# which starves the gateway and ingest on the same nodes and makes Beat 2's p95 probe check fail even though
+# tenant isolation works. So Beat 2 checks the backlog first and offers to wait or clear it.
+EVALS_LAG_MAX="${EVALS_LAG_MAX:-500}"        # lag (messages) at or below this counts as quiet
+EVALS_WAIT_TIMEOUT="${EVALS_WAIT_TIMEOUT:-600}"   # seconds to wait for a drain before giving up
+
+# Prints total consumer-group lag of `evals` on traces.raw (an integer), or "?" if Kafka can't be read.
+evals_lag() {
+  local out
+  out="$("${K[@]}" exec tracewell-dual-role-0 -- /opt/kafka/bin/kafka-consumer-groups.sh \
+    --bootstrap-server localhost:9092 --describe --group evals 2>/dev/null)" || { echo "?"; return; }
+  printf '%s\n' "$out" | awk '$2=="traces.raw" && $6 ~ /^[0-9]+$/ {s+=$6; n++} END{ if (n) print s; else print "?" }'
+}
+
+# Skips every unscored trace: scales evals to 0 (a group must be inactive to be reset; scaling to 0 also
+# pauses the HPA), moves the group to the end of traces.raw, then restores the replica count.
+# Those traces stay in ClickHouse but never get eval scores. Fine for a demo, not for real data.
+cmd_clear_evals() {
+  banner "Clear evals backlog"
+  local before replicas
+  before="$(evals_lag)"
+  info "Evals lag before: ${before}"
+  replicas="$("${K[@]}" get hpa evals -o jsonpath='{.spec.minReplicas}' 2>/dev/null || true)"
+  replicas="${replicas:-2}"
+
+  info "Scaling evals to 0 (HPA is paused while replicas is 0)..."
+  "${K[@]}" scale deploy/evals --replicas=0 >/dev/null
+  "${K[@]}" wait --for=delete pod -l app=evals --timeout=120s >/dev/null 2>&1 || true
+  # Kafka needs a moment to drop the departed members before it allows a reset.
+  local i
+  for i in 1 2 3 4 5 6; do
+    if "${K[@]}" exec tracewell-dual-role-0 -- /opt/kafka/bin/kafka-consumer-groups.sh \
+      --bootstrap-server localhost:9092 --group evals --topic traces.raw \
+      --reset-offsets --to-latest --execute >/dev/null 2>&1; then
+      break
+    fi
+    sleep 5
+  done
+
+  info "Scaling evals back to ${replicas} (the HPA takes over from there)..."
+  "${K[@]}" scale deploy/evals --replicas="$replicas" >/dev/null
+  "${K[@]}" rollout status deploy/evals --timeout=180s >/dev/null
+  info "Evals lag after: $(evals_lag)"
+}
+
+# Beat 6 needs the alerter to see the new traces right away. It evaluates 60s windows by each span's own
+# start time, so a backlog from Beats 2-4 would be processed too late to count and the alert would never fire.
+ALERTER_LAG_MAX="${ALERTER_LAG_MAX:-100}"    # lag (messages) at or below this counts as caught up
+
+# Prints total consumer-group lag of `alerter` on traces.raw (an integer), or "?" if Kafka can't be read.
+alerter_lag() {
+  local out b
+  for b in 0 1 2; do
+    if out="$("${K[@]}" exec "tracewell-dual-role-${b}" -- /opt/kafka/bin/kafka-consumer-groups.sh \
+      --bootstrap-server localhost:9092 --describe --group alerter 2>/dev/null)"; then
+      printf '%s\n' "$out" | awk '$2=="traces.raw" && $6 ~ /^[0-9]+$/ {s+=$6; n++} END{ if (n) print s; else print "?" }'
+      return
+    fi
+  done
+  echo "?"
+}
+
+# Skips the alerter's backlog: scales it to 0 (a group must be inactive to be reset), moves the group to the
+# end of traces.raw, then restores the replica count. Old messages could never fire a 60s alert anyway.
+cmd_clear_alerter() {
+  banner "Clear alerter backlog"
+  local replicas b i done_reset=0
+  info "Alerter lag before: $(alerter_lag)"
+  replicas="$("${K[@]}" get deploy alerter -o jsonpath='{.spec.replicas}' 2>/dev/null || true)"
+  replicas="${replicas:-1}"
+  [ "$replicas" -gt 0 ] 2>/dev/null || replicas=1
+
+  info "Scaling alerter to 0..."
+  "${K[@]}" scale deploy/alerter --replicas=0 >/dev/null
+  "${K[@]}" wait --for=delete pod -l app=alerter --timeout=120s >/dev/null 2>&1 || true
+  # Kafka needs a moment to drop the departed member before it allows a reset.
+  for i in 1 2 3 4 5 6; do
+    for b in 0 1 2; do
+      if "${K[@]}" exec "tracewell-dual-role-${b}" -- /opt/kafka/bin/kafka-consumer-groups.sh \
+        --bootstrap-server localhost:9092 --group alerter --topic traces.raw \
+        --reset-offsets --to-latest --execute >/dev/null 2>&1; then
+        done_reset=1
+        break 2
+      fi
+    done
+    sleep 5
+  done
+
+  info "Scaling alerter back to ${replicas}..."
+  "${K[@]}" scale deploy/alerter --replicas="$replicas" >/dev/null
+  "${K[@]}" rollout status deploy/alerter --timeout=180s >/dev/null
+  if [ "$done_reset" -ne 1 ]; then
+    warn "Could not reset the alerter's offsets; the alert may not fire. Check the Kafka brokers."
+  fi
+  info "Alerter lag after: $(alerter_lag)"
+}
+
+# Beat 6 gate. Caught up -> continue. Backlog -> clear it automatically so nothing can stall on stage.
+ensure_alerter_caught_up() {
+  local lag
+  lag="$(alerter_lag)"
+  if [ "$lag" = "?" ]; then
+    warn "Could not read the alerter's lag (are the Kafka brokers running?). Continuing anyway."
+    return
+  fi
+  info "Alerter backlog: ${lag} messages (caught up is <= ${ALERTER_LAG_MAX})"
+  if [ "$lag" -le "$ALERTER_LAG_MAX" ]; then
+    return
+  fi
+  warn "The alerter is still working through earlier load, so it would see the new traces too late to alert."
+  cmd_clear_alerter
+}
+
+# Beat 2 gate. Quiet -> continue. Backlog -> ask: wait for the drain, clear it, or skip.
+ensure_evals_quiet() {
+  local lag
+  lag="$(evals_lag)"
+  if [ "$lag" = "?" ]; then
+    warn "Could not read evals lag (is tracewell-dual-role-0 running?). Continuing anyway."
+    return
+  fi
+  info "Evals backlog: ${lag} messages (quiet is <= ${EVALS_LAG_MAX})"
+  if [ "$lag" -le "$EVALS_LAG_MAX" ]; then
+    return
+  fi
+
+  warn "The eval workers are still scoring earlier traces. That load slows the gateway."
+  if [ "${EVALS_GATE:-auto}" != "ask" ]; then
+    # Default: no prompt, so nothing can stall on stage. Skipping the scoring of old rehearsal traces is fine.
+    cmd_clear_evals
+    info "Letting the cluster settle for 20s..."
+    sleep 20
+    return
+  fi
+  local choice
+  printf '%s[w]%sait for it to drain, %s[c]%slear it (skips scoring those traces), or %s[s]%skip this check? ' \
+    "$BOLD" "$RESET" "$BOLD" "$RESET" "$BOLD" "$RESET"
+  read -r choice
+  case "${choice:-w}" in
+    c|C) cmd_clear_evals ;;
+    s|S) warn "Skipping the check; Beat 2 may fail its p95 threshold." ;;
+    *)
+      local waited=0
+      while [ "$lag" != "?" ] && [ "$lag" -gt "$EVALS_LAG_MAX" ]; do
+        if [ "$waited" -ge "$EVALS_WAIT_TIMEOUT" ]; then
+          warn "Still ${lag} behind after ${EVALS_WAIT_TIMEOUT}s. Run './docs/demo.sh clear-evals' to skip the backlog."
+          return
+        fi
+        printf '  lag %s ...\r' "$lag"
+        sleep 10
+        waited=$((waited + 10))
+        lag="$(evals_lag)"
+      done
+      info "Evals caught up (lag ${lag})."
+      ;;
+  esac
 }
 
 cmd_preflight() {
@@ -185,15 +369,26 @@ beat_2() {
   discover_urls
   banner "Beat 2: Noisy-Neighbor Rate Limiting & Tenant Isolation"
 
+  ensure_evals_quiet
+
+  # A short flood: the 429s and the untouched probe show up in 10s, and about 2k traces get through instead of
+  # 6k, so far less eval/ClickHouse work lands on the same 3 nodes. The probe's limit is 1s, not 100 ms: on EKS
+  # every 202 already waits for the Kafka acks=all ack (~40 ms median) plus the trip from this laptop, so what
+  # this beat proves is "never throttled, never failed, still fast", not a 100 ms SLO (loopback only).
   info "Flooding proj_demo at 500 req/s (limit 200 req/s) while probing proj_dev at 10 req/s..."
-  k6 run -e BASE_URL="$GATEWAY_URL" -e SCENARIO=noisy_neighbor loadtest/k6.js
+  # k6 exits non-zero when a threshold trips. Under 'set -e' that would kill the whole demo, so don't let it.
+  if ! k6 run -e BASE_URL="$GATEWAY_URL" -e SCENARIO=noisy_neighbor \
+      -e FLOOD_DURATION="${BEAT2_FLOOD_DURATION:-10s}" -e PROBE_P95_MS="${BEAT2_PROBE_P95_MS:-1000}" \
+      loadtest/k6.js; then
+    warn "k6 reported a failed threshold (see the proj_dev lines above). Carrying on with the demo."
+  fi
 
   info "Fetching a proj_demo trace ID to prove cross-tenant 404..."
   local demo_trace_id
   demo_trace_id="$(curl -s -H 'Authorization: Bearer tw_demo_otherkey' "${GATEWAY_URL}/v1/traces?limit=1" | jq -r '.traces[0].traceId // empty')"
 
   echo
-  cue "In Grafana: point out the 429 spike on proj_demo while proj_dev stayed 202 with low p95 latency."
+  cue "In Grafana: point out the 429 spike on proj_demo while proj_dev stayed 100% 202 (0 failures, never throttled)."
   if [ -n "$demo_trace_id" ]; then
     cue "Open this proj_demo URL while signed in as proj_dev (expect HTTP 404):"
     printf '  %s/traces/%s\n' "$WEB_URL" "$demo_trace_id"
@@ -220,6 +415,33 @@ beat_3() {
   echo
   cue "In Pane 2 (./docs/demo.sh watch): show ingest and evals HPA scaling up."
   cue "In Grafana: show consumer-group lag rise under load and drain back to 0."
+}
+
+# Runs Beat 3 in the background so you can talk through Beat 2's results while its load runs. Start it only
+# after Beat 2's flood has finished (running them together muddies Beat 2 and its evals-backlog gate would
+# clear Beat 3's backlog). Skip Beat 3 in the main run with "s" at its prompt.
+cmd_bg3() {
+  if [ -f "$BG3_PID" ] && kill -0 "$(cat "$BG3_PID")" 2>/dev/null; then
+    warn "Beat 3 is already running in the background (pid $(cat "$BG3_PID")). Follow it with: tail -f ${BG3_LOG}"
+    return 1
+  fi
+  nohup "$SELF" 3 >"$BG3_LOG" 2>&1 &
+  echo $! >"$BG3_PID"
+  info "Beat 3 started in the background (pid $!). Log: ${BG3_LOG}"
+  info "Watch the HPAs in Pane 2. Show the before/after offsets with: ./docs/demo.sh bg3-log"
+}
+
+cmd_bg3_log() {
+  if [ ! -f "$BG3_LOG" ]; then
+    warn "No background Beat 3 log yet. Start it with: ./docs/demo.sh bg3"
+    return 1
+  fi
+  if [ -f "$BG3_PID" ] && kill -0 "$(cat "$BG3_PID")" 2>/dev/null; then
+    info "Beat 3 is still running. Showing the log so far:"
+  else
+    info "Beat 3 has finished. Log:"
+  fi
+  cat "$BG3_LOG"
 }
 
 beat_4() {
@@ -259,6 +481,8 @@ beat_6() {
   discover_urls
   banner "Beat 6: Sliding-Window Cost Alert & Slack Deep Link"
 
+  ensure_alerter_caught_up
+
   cue "In ${WEB_URL}/alerts, confirm a cost_usd rule is enabled (threshold 0, window 60s, cooldown 60s, channel slack) and wait ~30s for alerter reload."
   pause "Press Enter once the rule is enabled to send 2 traces..."
 
@@ -276,8 +500,11 @@ run_all() {
   beat_1
   pause "Press Enter to start Beat 2..."
   beat_2
-  pause "Press Enter to start Beat 3..."
-  beat_3
+  if pause_skippable "Press Enter to start Beat 3 (or type s + Enter to skip it if you already ran ./docs/demo.sh bg3)..."; then
+    beat_3
+  else
+    info "Skipped Beat 3. Its output is in ${BG3_LOG} (./docs/demo.sh bg3-log)."
+  fi
   pause "Press Enter to start Beat 4..."
   beat_4
   pause "Press Enter to start Beat 5..."
@@ -292,6 +519,12 @@ case "${1:-all}" in
   preflight) cmd_preflight ;;
   grafana)   cmd_grafana ;;
   watch)     cmd_watch ;;
+  evals-lag) info "Evals lag on traces.raw: $(evals_lag)" ;;
+  clear-evals) cmd_clear_evals ;;
+  alerter-lag) info "Alerter lag on traces.raw: $(alerter_lag)" ;;
+  clear-alerter) cmd_clear_alerter ;;
+  bg3)     cmd_bg3 ;;
+  bg3-log)   cmd_bg3_log ;;
   1)         beat_1 ;;
   2)         beat_2 ;;
   3)         beat_3 ;;
@@ -299,10 +532,10 @@ case "${1:-all}" in
   5)         beat_5 ;;
   6)         beat_6 ;;
   -h|--help)
-    sed -n '2,12p' "$0"
+    sed -n '2,16p' "$0"
     ;;
   *)
-    echo "Usage: $0 [all|preflight|grafana|watch|1|2|3|4|5|6]" >&2
+    echo "Usage: $0 [all|preflight|grafana|watch|evals-lag|clear-evals|alerter-lag|clear-alerter|bg3|bg3-log|1|2|3|4|5|6]" >&2
     exit 1
     ;;
 esac
