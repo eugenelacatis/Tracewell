@@ -198,12 +198,12 @@ echo "rows without FINAL: $raw (more than $TOTAL just means duplicates not merge
 
 step "Replica drift for this run's rows"
 q "SYSTEM SYNC REPLICA ON CLUSTER tracewell tracewell.traces_local" >/dev/null 2>&1 || true
-q "SELECT _shard_num AS shard, hostName() AS pod, count() AS rows
+q "SELECT getMacro('shard') AS shard, hostName() AS pod, count() AS rows
    FROM clusterAllReplicas('tracewell', tracewell.traces_local)
    WHERE $WHERE GROUP BY shard, pod ORDER BY shard, pod" | column -t || true
 drift="$(q "SELECT count() FROM (
               SELECT shard, uniqExact(c) AS distinct_counts
-              FROM (SELECT _shard_num AS shard, hostName() AS h, count() AS c
+              FROM (SELECT getMacro('shard') AS shard, hostName() AS h, count() AS c
                     FROM clusterAllReplicas('tracewell', tracewell.traces_local)
                     WHERE $WHERE GROUP BY shard, h)
               GROUP BY shard HAVING distinct_counts > 1)" 2>/dev/null || echo '?')"

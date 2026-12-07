@@ -28,31 +28,33 @@ q "INSERT INTO tracewell.traces
    FROM numbers($ROWS)
    SETTINGS distributed_foreground_insert = 1"
 
+# Note: inside clusterAllReplicas, _shard_num numbers every host separately (1..4), so group by the
+# {shard} macro to get the real shard.
 # Replication is asynchronous, so wait for every replica to catch up before comparing.
 q "SYSTEM SYNC REPLICA ON CLUSTER tracewell tracewell.traces_local" >/dev/null
 
 echo
 echo "Rows per replica (from the local tables; shard = which half of the data, replica = which copy):"
-q "SELECT _shard_num AS shard, hostName() AS pod, count() AS rows
+q "SELECT getMacro('shard') AS shard, hostName() AS pod, count() AS rows
    FROM clusterAllReplicas('tracewell', tracewell.traces_local)
    WHERE project_id = 'proof'
    GROUP BY shard, pod ORDER BY shard, pod" | column -t
 
 echo
 echo "Active parts on disk (system.parts):"
-q "SELECT _shard_num AS shard, hostName() AS pod, sum(rows) AS rows, count() AS parts
+q "SELECT getMacro('shard') AS shard, hostName() AS pod, sum(rows) AS rows, count() AS parts
    FROM clusterAllReplicas('tracewell', system.parts)
    WHERE database = 'tracewell' AND table = 'traces_local' AND active
    GROUP BY shard, pod ORDER BY shard, pod" | column -t
 
 echo
 total=$(q "SELECT count() FROM tracewell.traces FINAL WHERE project_id = 'proof'")
-shards_with_rows=$(q "SELECT count(DISTINCT _shard_num) FROM clusterAllReplicas('tracewell', tracewell.traces_local) WHERE project_id = 'proof'")
+shards_with_rows=$(q "SELECT count(DISTINCT getMacro('shard')) FROM clusterAllReplicas('tracewell', tracewell.traces_local) WHERE project_id = 'proof'")
 mismatched=$(q "SELECT count() FROM (
-                  SELECT _shard_num AS shard, uniqExact(c) AS distinct_counts
-                  FROM (SELECT _shard_num, hostName() AS h, count() AS c
+                  SELECT shard, uniqExact(c) AS distinct_counts
+                  FROM (SELECT getMacro('shard') AS shard, hostName() AS h, count() AS c
                         FROM clusterAllReplicas('tracewell', tracewell.traces_local)
-                        WHERE project_id = 'proof' GROUP BY _shard_num, h)
+                        WHERE project_id = 'proof' GROUP BY shard, h)
                   GROUP BY shard HAVING distinct_counts > 1)")
 
 echo "Distributed total: $total (expected $ROWS)"
