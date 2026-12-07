@@ -1,10 +1,24 @@
 # Tracewell Demo Runbook
 
-6 beats, about 8 minutes on AWS EKS (or `kind` locally). Set these once in your terminal before starting:
+6 beats, about 8 minutes on AWS EKS (or `kind` locally).
+
+## Recommended: use the interactive runner (`docs/demo.sh`)
+
+On Robbie's Mac (the machine with EKS `kubectl` access), open 3 terminal panes from the repo root:
+
+```bash
+./docs/demo.sh grafana    # Pane 1: tunnels to Grafana running inside EKS -> http://localhost:3300
+./docs/demo.sh watch      # Pane 2: live pods + HPA loop (every 2s)
+./docs/demo.sh            # Pane 3: preflight + interactive Beats 1..6 (or ./docs/demo.sh 1..6)
+```
+
+`docs/demo.sh` auto-discovers `GATEWAY_URL` and `WEB_URL` from `kubectl`, checks tools/deps, and pauses before each beat.
+
+## Manual env vars (if running commands by hand)
 
 ```bash
 export GATEWAY_URL="http://<gateway-nlb-host>:8080"   # kind/compose: http://localhost:8080
-export WEB_URL="http://<web-nlb-host>:3000"           # kind/compose: http://localhost:3000
+export WEB_URL="http://<web-nlb-host>"                # EKS uses port 80; kind/compose: http://localhost:3000
 export GRAFANA_URL="http://localhost:3300"            # kubectl -n tracewell port-forward svc/grafana 3300:3000
 export NS="tracewell"
 ```
@@ -32,8 +46,8 @@ Send 5 traces via Python HTTP and 5 via TypeScript gRPC through Envoy:
 (cd sdk/python && TRACEWELL_HOST="$GATEWAY_URL" TRACEWELL_API_KEY=tw_dev_localkey \
   uv run python ../../examples/chatbot.py --fake --count 5)
 
-(cd sdk/ts && TRACEWELL_HOST="$GATEWAY_URL" TRACEWELL_API_KEY=tw_dev_localkey \
-  npx tsx ../../examples/chatbot.ts --grpc --fake --count 5)
+(cd examples && TRACEWELL_HOST="$GATEWAY_URL" TRACEWELL_API_KEY=tw_dev_localkey \
+  npx tsx chatbot.ts --grpc --fake --count 5)
 ```
 
 Verify cache miss then hit through Envoy:

@@ -1,0 +1,308 @@
+#!/usr/bin/env bash
+# Tracewell live demo runner (macOS).
+#
+# Run from Robbie's machine (the one with EKS kubectl access):
+#   ./docs/demo.sh              # preflight + interactive Beats 1..6 (pauses between beats)
+#   ./docs/demo.sh preflight    # check tools, deps, cluster health, and print browser URLs
+#   ./docs/demo.sh 1            # jump straight to Beat 1 (or 2, 3, 4, 5, 6)
+#   ./docs/demo.sh grafana      # run in a separate tab: port-forward Grafana to localhost:3300
+#   ./docs/demo.sh watch        # run in a separate tab: live pods + HPA loop (no brew watch needed)
+#
+# Optional overrides:
+#   NS=tracewell  KUBE_CONTEXT=tracewell-eks  GATEWAY_URL=http://...:8080  WEB_URL=http://...
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+NS="${NS:-tracewell}"
+if [ -z "${KUBE_CONTEXT:-}" ]; then
+  if kubectl config get-contexts -o name 2>/dev/null | grep -qx "tracewell-eks"; then
+    KUBE_CONTEXT="tracewell-eks"
+  else
+    KUBE_CONTEXT="$(kubectl config current-context 2>/dev/null || true)"
+  fi
+fi
+
+K=(kubectl)
+if [ -n "${KUBE_CONTEXT:-}" ]; then
+  K+=(--context "$KUBE_CONTEXT")
+fi
+K+=(-n "$NS")
+
+# Colors (disabled if not a TTY)
+if [ -t 1 ]; then
+  BOLD=$'\033[1m'
+  CYAN=$'\033[36m'
+  GREEN=$'\033[32m'
+  YELLOW=$'\033[33m'
+  RED=$'\033[31m'
+  RESET=$'\033[0m'
+else
+  BOLD="" CYAN="" GREEN="" YELLOW="" RED="" RESET=""
+fi
+
+banner() { printf '\n%s============================================================%s\n%s%s%s\n%s============================================================%s\n' "$CYAN" "$RESET" "$BOLD" "$*" "$RESET" "$CYAN" "$RESET"; }
+info()   { printf '%s==>%s %s\n' "$GREEN" "$RESET" "$*"; }
+cue()    { printf '%s[SHOW IN BROWSER]%s %s\n' "$YELLOW" "$RESET" "$*"; }
+warn()   { printf '%s[WARN]%s %s\n' "$RED" "$RESET" "$*" >&2; }
+
+pause() {
+  local prompt="${1:-Press Enter to continue...}"
+  printf '\n%s%s%s ' "$BOLD" "$prompt" "$RESET"
+  read -r _
+}
+
+discover_urls() {
+  if [ -z "${GATEWAY_URL:-}" ]; then
+    local gw_host
+    gw_host="$("${K[@]}" get svc gateway-lb -o jsonpath='{.status.loadBalancer.ingress[0].hostname}' 2>/dev/null || true)"
+    if [ -n "$gw_host" ]; then
+      GATEWAY_URL="http://${gw_host}:8080"
+    else
+      GATEWAY_URL="http://localhost:8080"
+    fi
+  fi
+  if [ -z "${WEB_URL:-}" ]; then
+    local web_host
+    web_host="$("${K[@]}" get svc web-lb -o jsonpath='{.status.loadBalancer.ingress[0].hostname}' 2>/dev/null || true)"
+    if [ -n "$web_host" ]; then
+      WEB_URL="http://${web_host}"
+    else
+      WEB_URL="http://localhost:3000"
+    fi
+  fi
+  GATEWAY_URL="${GATEWAY_URL%/}"
+  WEB_URL="${WEB_URL%/}"
+}
+
+ensure_ts_deps() {
+  if [ ! -d "examples/node_modules" ] || [ ! -d "sdk/ts/node_modules" ]; then
+    info "Installing TypeScript SDK and example dependencies (one-time)..."
+    (cd sdk/ts && npm install --silent)
+    (cd examples && npm install --silent)
+  fi
+}
+
+cmd_grafana() {
+  info "Port-forwarding Grafana on http://localhost:3300 (admin / tracewell)..."
+  exec "${K[@]}" port-forward svc/grafana 3300:3000
+}
+
+cmd_watch() {
+  while true; do
+    clear
+    printf '%sContext:%s %s   %sNamespace:%s %s   %s%s%s\n\n' \
+      "$BOLD" "$RESET" "${KUBE_CONTEXT:-default}" \
+      "$BOLD" "$RESET" "$NS" \
+      "$CYAN" "$(date '+%H:%M:%S')" "$RESET"
+    "${K[@]}" get hpa
+    echo
+    "${K[@]}" get pods -o wide
+    sleep 2
+  done
+}
+
+cmd_preflight() {
+  banner "Pre-flight Check"
+
+  local missing=()
+  for tool in kubectl k6 uv node npx jq curl; do
+    if ! command -v "$tool" >/dev/null 2>&1; then
+      missing+=("$tool")
+    fi
+  done
+  if [ "${#missing[@]}" -gt 0 ]; then
+    warn "Missing tools: ${missing[*]}"
+    warn "Install on macOS with: brew install ${missing[*]}"
+    exit 1
+  fi
+  info "All required CLI tools found (kubectl, k6, uv, node, npx, jq, curl)."
+
+  local current_ctx
+  current_ctx="$(kubectl config current-context 2>/dev/null || true)"
+  if [ -n "${KUBE_CONTEXT:-}" ] && [ "$current_ctx" != "$KUBE_CONTEXT" ]; then
+    warn "Active kubectl context is '${current_ctx}', switching to '${KUBE_CONTEXT}' so chaos-demo.sh targets EKS..."
+    kubectl config use-context "$KUBE_CONTEXT"
+  fi
+
+  discover_urls
+  ensure_ts_deps
+
+  info "Cluster context : ${KUBE_CONTEXT:-default} (namespace: ${NS})"
+  info "Gateway URL     : ${GATEWAY_URL}"
+  info "Dashboard URL   : ${WEB_URL}"
+
+  local web_code
+  web_code="$(curl -s -o /dev/null -m 5 -w '%{http_code}' "${WEB_URL}/" || echo "000")"
+  info "Dashboard HTTP  : ${web_code}"
+
+  echo
+  info "Pods & HPAs:"
+  "${K[@]}" get hpa
+  echo
+  "${K[@]}" get pods --no-headers | grep -v -E 'Running|Completed' || info "All pods are Running or Completed."
+
+  echo
+  cue "Open these 4 browser tabs before starting:"
+  printf '  1. Overview  : %s/demo\n' "$WEB_URL"
+  printf '  2. Integrity : %s/integrity\n' "$WEB_URL"
+  printf '  3. Alerts    : %s/alerts\n' "$WEB_URL"
+  printf '  4. Grafana   : http://localhost:3300  (run in another tab: ./docs/demo.sh grafana)\n'
+  echo
+  cue "Open a second terminal pane for live pods + HPA:"
+  printf '  ./docs/demo.sh watch\n'
+}
+
+beat_1() {
+  discover_urls
+  ensure_ts_deps
+  banner "Beat 1: HTTP + gRPC Ingest, Async Evals, and Redis Cache"
+
+  info "Sending 5 traces via Python SDK (HTTP)..."
+  (cd sdk/python && TRACEWELL_HOST="$GATEWAY_URL" TRACEWELL_API_KEY=tw_dev_localkey \
+    uv run python ../../examples/chatbot.py --fake --count 5)
+
+  info "Sending 5 traces via TypeScript SDK (HTTP/2 gRPC)..."
+  (cd examples && TRACEWELL_HOST="$GATEWAY_URL" TRACEWELL_API_KEY=tw_dev_localkey \
+    npx tsx chatbot.ts --grpc --fake --count 5)
+
+  info "Checking Redis query cache (first = MISS, second = HIT)..."
+  local from_ts to_ts
+  from_ts="$(date -u -v-1H +%Y-%m-%dT%H:%M:00Z)"
+  to_ts="$(date -u +%Y-%m-%dT%H:%M:00Z)"
+  printf '  Request 1: '
+  curl -sI -H 'Authorization: Bearer tw_dev_localkey' \
+    "${GATEWAY_URL}/v1/metrics?from=${from_ts}&to=${to_ts}&bucket=1m" | grep -i '^x-cache:' || true
+  printf '  Request 2: '
+  curl -sI -H 'Authorization: Bearer tw_dev_localkey' \
+    "${GATEWAY_URL}/v1/metrics?from=${from_ts}&to=${to_ts}&bucket=1m" | grep -i '^x-cache:' || true
+
+  echo
+  cue "Open ${WEB_URL}/traces — show 10 new traces with latency, empty_completion, pii, and toxicity scores."
+}
+
+beat_2() {
+  discover_urls
+  banner "Beat 2: Noisy-Neighbor Rate Limiting & Tenant Isolation"
+
+  info "Flooding proj_demo at 500 req/s (limit 200 req/s) while probing proj_dev at 10 req/s..."
+  k6 run -e BASE_URL="$GATEWAY_URL" -e SCENARIO=noisy_neighbor loadtest/k6.js
+
+  info "Fetching a proj_demo trace ID to prove cross-tenant 404..."
+  local demo_trace_id
+  demo_trace_id="$(curl -s -H 'Authorization: Bearer tw_demo_otherkey' "${GATEWAY_URL}/v1/traces?limit=1" | jq -r '.traces[0].traceId // empty')"
+
+  echo
+  cue "In Grafana: point out the 429 spike on proj_demo while proj_dev stayed 202 with low p95 latency."
+  if [ -n "$demo_trace_id" ]; then
+    cue "Open this proj_demo URL while signed in as proj_dev (expect HTTP 404):"
+    printf '  %s/traces/%s\n' "$WEB_URL" "$demo_trace_id"
+  else
+    warn "Could not fetch a proj_demo trace ID from ${GATEWAY_URL}/v1/traces."
+  fi
+}
+
+beat_3() {
+  discover_urls
+  banner "Beat 3: 12-Tenant Fan-Out Across 6 Partitions & HPA Scale-Out"
+
+  info "Kafka traces.raw offsets BEFORE load:"
+  "${K[@]}" exec tracewell-dual-role-0 -- \
+    /opt/kafka/bin/kafka-get-offsets.sh --bootstrap-server localhost:9092 --topic traces.raw
+
+  info "Running k6 fanout_load across 12 seeded tenants (2 per partition)..."
+  k6 run -e BASE_URL="$GATEWAY_URL" -e SCENARIO=fanout_load loadtest/k6.js
+
+  info "Kafka traces.raw offsets AFTER load:"
+  "${K[@]}" exec tracewell-dual-role-0 -- \
+    /opt/kafka/bin/kafka-get-offsets.sh --bootstrap-server localhost:9092 --topic traces.raw
+
+  echo
+  cue "In Pane 2 (./docs/demo.sh watch): show ingest and evals HPA scaling up."
+  cue "In Grafana: show consumer-group lag rise under load and drain back to 0."
+}
+
+beat_4() {
+  discover_urls
+  banner "Beat 4: Chaos Test (Kill Kafka Broker, ClickHouse Replica & Redis Mid-Load)"
+
+  warn "Reminder: do NOT refresh the dashboard while Redis is killed (demo mode auto-re-signs in afterward)."
+  info "Running deploy/scripts/chaos-demo.sh (500 tagged traces)..."
+  BASE_URL="$GATEWAY_URL" NS="$NS" bash deploy/scripts/chaos-demo.sh
+
+  echo
+  cue "Point out the exit-0 summary: 500/500 stored in ClickHouse FINAL, 0 replica drift, ingest_rate_limit_errors_total > 0, cluster-proof passed."
+}
+
+beat_5() {
+  discover_urls
+  banner "Beat 5: Provable Completeness & DLQ Replay"
+
+  info "Injecting 5-batch sequence with batch #3 sent to traces.dlq..."
+  "${K[@]}" exec deploy/writer -- /dlq-replay inject-demo-gap
+
+  echo
+  cue "Open ${WEB_URL}/integrity and click Refresh — show Open gaps: 1, DLQ messages: 1, and red #3 badge."
+  pause "Press Enter once you've shown the gap to inspect and replay the DLQ..."
+
+  info "Inspecting traces.dlq..."
+  "${K[@]}" exec deploy/writer -- /dlq-replay inspect
+
+  info "Replaying traces.dlq..."
+  "${K[@]}" exec deploy/writer -- /dlq-replay replay
+
+  echo
+  cue "Click Refresh on ${WEB_URL}/integrity — show Open gaps: 0, DLQ messages: 0, green contiguous badge."
+}
+
+beat_6() {
+  discover_urls
+  banner "Beat 6: Sliding-Window Cost Alert & Slack Deep Link"
+
+  cue "In ${WEB_URL}/alerts, confirm a cost_usd rule is enabled (threshold 0, window 60s, cooldown 60s, channel slack) and wait ~30s for alerter reload."
+  pause "Press Enter once the rule is enabled to send 2 traces..."
+
+  info "Sending 2 traces via Python SDK to trigger the cost_usd rule..."
+  (cd sdk/python && TRACEWELL_HOST="$GATEWAY_URL" TRACEWELL_API_KEY=tw_dev_localkey \
+    uv run python ../../examples/chatbot.py --fake --count 2)
+
+  echo
+  cue "Watch Slack (~10-40s) for the alert, click its deep link into ${WEB_URL}/traces?from=...&to=..., and check alert history in ${WEB_URL}/alerts."
+}
+
+run_all() {
+  cmd_preflight
+  pause "Press Enter to start Beat 1..."
+  beat_1
+  pause "Press Enter to start Beat 2..."
+  beat_2
+  pause "Press Enter to start Beat 3..."
+  beat_3
+  pause "Press Enter to start Beat 4..."
+  beat_4
+  pause "Press Enter to start Beat 5..."
+  beat_5
+  pause "Press Enter to start Beat 6..."
+  beat_6
+  banner "Demo Complete! Remember to run: bash deploy/eks/down.sh after class."
+}
+
+case "${1:-all}" in
+  all)       run_all ;;
+  preflight) cmd_preflight ;;
+  grafana)   cmd_grafana ;;
+  watch)     cmd_watch ;;
+  1)         beat_1 ;;
+  2)         beat_2 ;;
+  3)         beat_3 ;;
+  4)         beat_4 ;;
+  5)         beat_5 ;;
+  6)         beat_6 ;;
+  -h|--help)
+    sed -n '2,12p' "$0"
+    ;;
+  *)
+    echo "Usage: $0 [all|preflight|grafana|watch|1|2|3|4|5|6]" >&2
+    exit 1
+    ;;
+esac
