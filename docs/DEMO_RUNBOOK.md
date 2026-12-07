@@ -1,163 +1,106 @@
 # Tracewell Demo Runbook
 
-6 beats, about 8 minutes on AWS EKS (or `kind` locally).
+6 beats (~8 minutes) on AWS EKS, driven by [docs/demo.sh](demo.sh) from Robbie's Mac (the machine with EKS `kubectl` access). Every Tracewell service runs on AWS EKS; the Mac only sends client traffic to the public Gateway NLB and runs `kubectl` against the EKS control plane.
 
-## Recommended: use the interactive runner (`docs/demo.sh`)
+## 5 minutes before the demo
 
-On Robbie's Mac (the machine with EKS `kubectl` access), open 3 terminal panes from the repo root:
-
-```bash
-./docs/demo.sh grafana    # Pane 1: tunnels to Grafana running inside EKS -> http://localhost:3300
-./docs/demo.sh watch      # Pane 2: live pods + HPA loop (every 2s)
-./docs/demo.sh            # Pane 3: preflight + interactive Beats 1..6 (or ./docs/demo.sh 1..6)
-```
-
-`docs/demo.sh` auto-discovers `GATEWAY_URL` and `WEB_URL` from `kubectl`, checks tools/deps, and pauses before each beat.
-
-## Manual env vars (if running commands by hand)
-
-```bash
-export GATEWAY_URL="http://<gateway-nlb-host>:8080"   # kind/compose: http://localhost:8080
-export WEB_URL="http://<web-nlb-host>"                # EKS uses port 80; kind/compose: http://localhost:3000
-export GRAFANA_URL="http://localhost:3300"            # kubectl -n tracewell port-forward svc/grafana 3300:3000
-export NS="tracewell"
-```
-
-## Pre-flight (5 min before demo)
-
-1. Confirm pods, PVCs, and HPAs are healthy:
+1. Pull the branch and run preflight:
    ```bash
-   kubectl -n "$NS" get pods,pvc,hpa
+   ./docs/demo.sh preflight
    ```
-2. Open 4 browser tabs:
-   - `$WEB_URL/demo`, which signs in as `dev@tracewell.local` automatically (project `proj_dev`) and opens `/overview`
-   - `$WEB_URL/integrity`
-   - `$WEB_URL/alerts`
-   - `$GRAFANA_URL` (Tracewell dashboard, last 15m, 5s auto-refresh)
-3. Keep 2 terminal panes ready: Pane 1 for commands, Pane 2 running `watch -n 2 "kubectl -n $NS get pods,hpa"`.
+   This checks CLI tools (`kubectl`, `k6`, `uv`, `node`, `npx`, `jq`, `curl`), installs TypeScript SDK dependencies if missing, switches `kubectl` to `tracewell-eks`, verifies pods and HPAs are healthy, and prints the exact EKS URLs.
+2. Open 3 terminal panes from the repo root:
+   ```bash
+   ./docs/demo.sh grafana    # Pane 1: tunnels Grafana from EKS to http://localhost:3300 (admin / tracewell)
+   ./docs/demo.sh watch      # Pane 2: refreshes pods and HPA every 2s
+   ./docs/demo.sh            # Pane 3: runs preflight, then pauses before each beat (or jump via ./docs/demo.sh 1..6)
+   ```
+3. Open 4 browser tabs using the URLs printed by `preflight`:
+   - `<WEB_URL>/demo` (signs in automatically as `dev@tracewell.local` / `proj_dev` and opens `/overview`)
+   - `<WEB_URL>/integrity`
+   - `<WEB_URL>/alerts`
+   - `http://localhost:3300` (Grafana Tracewell dashboard, last 15m, 5s auto-refresh)
 
 ---
 
 ## Beat 1: HTTP + gRPC ingest, async evals, and Redis cache (Eugene + Lucas)
 
-Send 5 traces via Python HTTP and 5 via TypeScript gRPC through Envoy:
-
-```bash
-(cd sdk/python && TRACEWELL_HOST="$GATEWAY_URL" TRACEWELL_API_KEY=tw_dev_localkey \
-  uv run python ../../examples/chatbot.py --fake --count 5)
-
-(cd examples && TRACEWELL_HOST="$GATEWAY_URL" TRACEWELL_API_KEY=tw_dev_localkey \
-  npx tsx chatbot.ts --grpc --fake --count 5)
-```
-
-Verify cache miss then hit through Envoy:
-
-```bash
-FROM=$(date -u -v-1H +%Y-%m-%dT%H:%M:00Z)
-TO=$(date -u +%Y-%m-%dT%H:%M:00Z)
-curl -sI -H 'Authorization: Bearer tw_dev_localkey' "$GATEWAY_URL/v1/metrics?from=$FROM&to=$TO&bucket=1m" | grep -i x-cache
-curl -sI -H 'Authorization: Bearer tw_dev_localkey' "$GATEWAY_URL/v1/metrics?from=$FROM&to=$TO&bucket=1m" | grep -i x-cache
-```
-
-Expected:
-- 10 new traces appear in `$WEB_URL/traces` within ~2s with `latency`, `empty_completion`, `pii`, `toxicity` (and `llm_judge` if key is set) scores.
-- First `curl` prints `x-cache: MISS`, second prints `x-cache: HIT`.
+- **Run:** Press Enter in `./docs/demo.sh` (or `./docs/demo.sh 1`)
+- **What the script runs:** Sends 5 traces via Python HTTP (`examples/chatbot.py`), sends 5 traces via TypeScript HTTP/2 gRPC (`examples/chatbot.ts --grpc`), and calls `GET /v1/metrics` twice through Envoy to check `X-Cache`.
+- **Show on screen:**
+  - Terminal prints `x-cache: MISS` on request 1 and `x-cache: HIT` on request 2.
+  - `<WEB_URL>/traces` shows 10 new traces within ~2s with async `latency`, `empty_completion`, `pii`, and `toxicity` scores (plus `llm_judge` if an Anthropic key is set).
 
 ---
 
 ## Beat 2: Noisy-neighbor rate limiting and tenant isolation (Eugene + Lucas)
 
-Flood `proj_demo` at 500 req/s (over the 200 req/s per-project limit) while probing `proj_dev` at 10 req/s:
-
-```bash
-k6 run -e BASE_URL="$GATEWAY_URL" -e SCENARIO=noisy_neighbor loadtest/k6.js
-```
-
-Expected:
-- `proj_demo` receives `429` responses (visible in k6 output and Grafana).
-- `proj_dev` stays 100% `202` with p95 latency under 100 ms.
-- Grab any `proj_demo` trace ID (`curl -s -H 'Authorization: Bearer tw_demo_otherkey' "$GATEWAY_URL/v1/traces?limit=1" | jq -r '.traces[0].traceId'`) and open `$WEB_URL/traces/<id>` while logged in as `dev@tracewell.local` -> returns HTTP `404`.
+- **Run:** Press Enter (or `./docs/demo.sh 2`)
+- **What the script runs:** Runs `k6` (`SCENARIO=noisy_neighbor` in `loadtest/k6.js`), flooding `proj_demo` at 500 req/s (over the 200 req/s per-project limit) while probing `proj_dev` at 10 req/s, then fetches one `proj_demo` trace ID and prints its dashboard URL.
+- **Show on screen:**
+  - k6 output and Grafana show `429` rejections on `proj_demo`, while `proj_dev` stays 100% `202` with p95 latency under 100 ms.
+  - Open the printed `<WEB_URL>/traces/<id>` link while signed in as `proj_dev` — returns HTTP `404` (cross-tenant isolation).
 
 ---
 
 ## Beat 3: 12-tenant fan-out across 6 partitions and HPA scale-out (Robbie + Rosnita)
 
-Check starting offsets across all 6 `traces.raw` partitions, then run `fanout_load`:
-
-```bash
-kubectl -n "$NS" exec tracewell-dual-role-0 -- \
-  /opt/kafka/bin/kafka-get-offsets.sh --bootstrap-server localhost:9092 --topic traces.raw
-
-k6 run -e BASE_URL="$GATEWAY_URL" -e SCENARIO=fanout_load loadtest/k6.js
-```
-
-Re-run `kafka-get-offsets.sh` after load finishes.
-
-Expected:
-- All 6 partitions advance evenly (2 seeded load tenants per partition).
-- Pane 2 shows `kubectl get hpa` scaling `ingest` and `evals` replicas up as CPU rises.
-- Grafana shows consumer lag rise under load and drain back to `0`.
+- **Run:** Press Enter (or `./docs/demo.sh 3`)
+- **What the script runs:** Reads `traces.raw` partition offsets from Kafka (`tracewell-dual-role-0`), runs `k6` (`SCENARIO=fanout_load`) across 12 seeded tenants (2 per partition), and prints partition offsets again after load finishes.
+- **Show on screen:**
+  - Terminal before/after offsets confirm all 6 partitions advanced evenly.
+  - Pane 2 (`./docs/demo.sh watch`) shows `ingest` and `evals` HPAs scaling pod replicas up.
+  - Grafana shows consumer-group lag rise under load and drain back to `0`.
 
 ---
 
-## Beat 4: Chaos test (kill Kafka broker, ClickHouse replica, and Redis mid-load) (Robbie)
+## Beat 4: Chaos test — kill Kafka broker, ClickHouse replica, and Redis mid-load (Robbie)
 
-Run the chaos script against 500 tagged traces:
-
-```bash
-BASE_URL="$GATEWAY_URL" bash deploy/scripts/chaos-demo.sh
-```
-
-Timeline inside the script:
-- `t=3s`: deletes 1 Kafka broker (`tracewell-dual-role-1`, RF=3 failover).
-- `t=8s`: deletes 1 ClickHouse replica (`chi-tracewell-tracewell-1-1-0`).
-- `t=13s`: deletes `redis` (`ingest-svc` fails open and increments `ingest_rate_limit_errors_total`; `query-svc` serves directly from ClickHouse).
-
-Expected:
-- Script exits `0`: `500/500` traces stored in ClickHouse (`FINAL`), zero replica drift, `ingest_rate_limit_errors_total > 0`, and `deploy/scripts/cluster-proof.sh` passes.
+- **Run:** Press Enter (or `./docs/demo.sh 4`)
+- **What the script runs:** Runs `deploy/scripts/chaos-demo.sh`, sending 500 tagged traces at 20 req/s while deleting 1 Kafka broker at `t=3s`, 1 ClickHouse replica at `t=8s`, and Redis at `t=13s`, then verifies ClickHouse counts, replica parity, fail-open metrics, and `deploy/scripts/cluster-proof.sh`.
+- **Show on screen:**
+  - Do not refresh the dashboard while Redis is restarting (demo mode re-signs in automatically afterward).
+  - Terminal exits `0`: `500/500` traces stored under `FINAL`, zero replica drift, `ingest_rate_limit_errors_total > 0` (ingest failed open), and `cluster-proof.sh` passes.
 
 ---
 
 ## Beat 5: Provable completeness and DLQ replay (Lucas + Eugene)
 
-Inject a 5-batch sequence where batches 1, 2, 4, 5 go to `traces.raw` and batch 3 goes to `traces.dlq`:
-
-```bash
-kubectl -n "$NS" exec deploy/writer -- /dlq-replay inject-demo-gap
-```
-
-1. Open `$WEB_URL/integrity` and click **Refresh**.
-   - Expected: `Open gaps: 1`, `DLQ messages: 1`, and a red `#3` badge on the injected SDK instance.
-2. Inspect and replay the DLQ:
-   ```bash
-   kubectl -n "$NS" exec deploy/writer -- /dlq-replay inspect
-   kubectl -n "$NS" exec deploy/writer -- /dlq-replay replay
-   ```
-3. Click **Refresh** on `$WEB_URL/integrity`.
-   - Expected: `Open gaps: 0`, `DLQ messages: 0`, badge turns green `contiguous`, and ClickHouse `FINAL` keeps zero duplicate rows.
+- **Run:** Press Enter (or `./docs/demo.sh 5`) — **this beat pauses in the middle.**
+- **Part A (inject gap):** The script runs `kubectl exec deploy/writer -- /dlq-replay inject-demo-gap` (batches 1, 2, 4, 5 go to `traces.raw`; batch 3 goes to `traces.dlq`), then pauses.
+  - **Show on screen:** Refresh `<WEB_URL>/integrity` — shows `Open gaps: 1`, `DLQ messages: 1`, and a red `#3` badge on the injected SDK instance.
+- **Part B (replay):** Press Enter. The script runs `/dlq-replay inspect` followed by `/dlq-replay replay`.
+  - **Show on screen:** Refresh `<WEB_URL>/integrity` — `Open gaps: 0`, `DLQ messages: 0`, badge turns green `contiguous`, and ClickHouse `FINAL` holds zero duplicates.
 
 ---
 
 ## Beat 6: Sliding-window cost alert and Slack deep link (Rosnita + Eugene)
 
-1. In `$WEB_URL/alerts`, create (or enable) a `cost_usd` rule with threshold `0`, window `60s`, cooldown `60s`, channel `slack`, and the team Slack webhook URL.
-2. Wait ~30s for `alerter` to reload Postgres rules, then send 2 traces:
-   ```bash
-   (cd sdk/python && TRACEWELL_HOST="$GATEWAY_URL" TRACEWELL_API_KEY=tw_dev_localkey \
-     uv run python ../../examples/chatbot.py --fake --count 2)
-   ```
-
-Expected:
-- Slack message arrives within ~40s (`alerter` evaluates every 10s).
-- Clicking the link opens `$WEB_URL/traces?from=...&to=...` filtered to the firing window.
-- The fired event appears in `$WEB_URL/alerts` under alert history.
+- **Run:** Press Enter (or `./docs/demo.sh 6`) — **pauses before sending traces.**
+- **Part A (enable rule):** In `<WEB_URL>/alerts`, create or enable a `cost_usd` rule (threshold `0`, window `60s`, cooldown `60s`, channel `slack`, team webhook URL) and wait ~30s for `alerter` to reload rules from Postgres.
+- **Part B (trigger alert):** Press Enter. The script sends 2 traces via `examples/chatbot.py`.
+- **Show on screen:**
+  - Slack receives the alert within ~10–40s.
+  - Click the Slack link to open `<WEB_URL>/traces?from=...&to=...` filtered to the firing window, and show the recorded event under `<WEB_URL>/alerts`.
 
 ---
 
-## Post-demo teardown (Robbie, right after Monday class)
+## Post-demo teardown (Robbie, right after class)
 
 ```bash
 bash deploy/eks/down.sh
 ```
 
 Verify zero lingering EC2 nodes, NLBs, or EBS volumes in the AWS console.
+
+---
+
+## Reference: script flags and overrides
+
+`docs/demo.sh` accepts optional env overrides if you need to target `kind`, `compose`, or a specific NLB directly:
+
+```bash
+NS=tracewell KUBE_CONTEXT=tracewell-eks GATEWAY_URL=http://<gateway-lb>:8080 WEB_URL=http://<web-lb> ./docs/demo.sh <beat>
+```
+
+To inspect the exact underlying commands for any beat, read [docs/demo.sh](demo.sh).
