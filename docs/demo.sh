@@ -7,9 +7,12 @@
 #   ./docs/demo.sh 1            # jump straight to Beat 1 (or 2, 3, 4, 5, 6)
 #   ./docs/demo.sh grafana      # run in a separate tab: port-forward Grafana to localhost:3300
 #   ./docs/demo.sh watch        # run in a separate tab: live pods + HPA loop (no brew watch needed)
+#   ./docs/demo.sh evals-lag    # print the eval workers' backlog on traces.raw
+#   ./docs/demo.sh clear-evals  # skip that backlog now instead of waiting for it to drain
 #
 # Optional overrides:
 #   NS=tracewell  KUBE_CONTEXT=tracewell-eks  GATEWAY_URL=http://...:8080  WEB_URL=http://...
+#   EVALS_LAG_MAX=500  EVALS_WAIT_TIMEOUT=600   (Beat 2's evals-backlog gate)
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -102,6 +105,90 @@ cmd_watch() {
   done
 }
 
+# ---- evals backlog ---------------------------------------------------------------------------------------
+# Every load run leaves unscored traces on traces.raw. The eval workers then burn the nodes' CPU for minutes,
+# which starves the gateway and ingest on the same nodes and makes Beat 2's p95 probe check fail even though
+# tenant isolation works. So Beat 2 checks the backlog first and offers to wait or clear it.
+EVALS_LAG_MAX="${EVALS_LAG_MAX:-500}"        # lag (messages) at or below this counts as quiet
+EVALS_WAIT_TIMEOUT="${EVALS_WAIT_TIMEOUT:-600}"   # seconds to wait for a drain before giving up
+
+# Prints total consumer-group lag of `evals` on traces.raw (an integer), or "?" if Kafka can't be read.
+evals_lag() {
+  local out
+  out="$("${K[@]}" exec tracewell-dual-role-0 -- /opt/kafka/bin/kafka-consumer-groups.sh \
+    --bootstrap-server localhost:9092 --describe --group evals 2>/dev/null)" || { echo "?"; return; }
+  printf '%s\n' "$out" | awk '$2=="traces.raw" && $6 ~ /^[0-9]+$/ {s+=$6; n++} END{ if (n) print s; else print "?" }'
+}
+
+# Skips every unscored trace: scales evals to 0 (a group must be inactive to be reset; scaling to 0 also
+# pauses the HPA), moves the group to the end of traces.raw, then restores the replica count.
+# Those traces stay in ClickHouse but never get eval scores. Fine for a demo, not for real data.
+cmd_clear_evals() {
+  banner "Clear evals backlog"
+  local before replicas
+  before="$(evals_lag)"
+  info "Evals lag before: ${before}"
+  replicas="$("${K[@]}" get hpa evals -o jsonpath='{.spec.minReplicas}' 2>/dev/null || true)"
+  replicas="${replicas:-2}"
+
+  info "Scaling evals to 0 (HPA is paused while replicas is 0)..."
+  "${K[@]}" scale deploy/evals --replicas=0 >/dev/null
+  "${K[@]}" wait --for=delete pod -l app=evals --timeout=120s >/dev/null 2>&1 || true
+  # Kafka needs a moment to drop the departed members before it allows a reset.
+  local i
+  for i in 1 2 3 4 5 6; do
+    if "${K[@]}" exec tracewell-dual-role-0 -- /opt/kafka/bin/kafka-consumer-groups.sh \
+      --bootstrap-server localhost:9092 --group evals --topic traces.raw \
+      --reset-offsets --to-latest --execute >/dev/null 2>&1; then
+      break
+    fi
+    sleep 5
+  done
+
+  info "Scaling evals back to ${replicas} (the HPA takes over from there)..."
+  "${K[@]}" scale deploy/evals --replicas="$replicas" >/dev/null
+  "${K[@]}" rollout status deploy/evals --timeout=180s >/dev/null
+  info "Evals lag after: $(evals_lag)"
+}
+
+# Beat 2 gate. Quiet -> continue. Backlog -> ask: wait for the drain, clear it, or skip.
+ensure_evals_quiet() {
+  local lag
+  lag="$(evals_lag)"
+  if [ "$lag" = "?" ]; then
+    warn "Could not read evals lag (is tracewell-dual-role-0 running?). Continuing anyway."
+    return
+  fi
+  info "Evals backlog: ${lag} messages (quiet is <= ${EVALS_LAG_MAX})"
+  if [ "$lag" -le "$EVALS_LAG_MAX" ]; then
+    return
+  fi
+
+  warn "The eval workers are still scoring earlier traces. That load slows the gateway and can fail the p95 check."
+  local choice
+  printf '%s[w]%sait for it to drain, %s[c]%slear it (skips scoring those traces), or %s[s]%skip this check? ' \
+    "$BOLD" "$RESET" "$BOLD" "$RESET" "$BOLD" "$RESET"
+  read -r choice
+  case "${choice:-w}" in
+    c|C) cmd_clear_evals ;;
+    s|S) warn "Skipping the check; Beat 2 may fail its p95 threshold." ;;
+    *)
+      local waited=0
+      while [ "$lag" != "?" ] && [ "$lag" -gt "$EVALS_LAG_MAX" ]; do
+        if [ "$waited" -ge "$EVALS_WAIT_TIMEOUT" ]; then
+          warn "Still ${lag} behind after ${EVALS_WAIT_TIMEOUT}s. Run './docs/demo.sh clear-evals' to skip the backlog."
+          return
+        fi
+        printf '  lag %s ...\r' "$lag"
+        sleep 10
+        waited=$((waited + 10))
+        lag="$(evals_lag)"
+      done
+      info "Evals caught up (lag ${lag})."
+      ;;
+  esac
+}
+
 cmd_preflight() {
   banner "Pre-flight Check"
 
@@ -184,6 +271,8 @@ beat_1() {
 beat_2() {
   discover_urls
   banner "Beat 2: Noisy-Neighbor Rate Limiting & Tenant Isolation"
+
+  ensure_evals_quiet
 
   info "Flooding proj_demo at 500 req/s (limit 200 req/s) while probing proj_dev at 10 req/s..."
   k6 run -e BASE_URL="$GATEWAY_URL" -e SCENARIO=noisy_neighbor loadtest/k6.js
@@ -292,6 +381,8 @@ case "${1:-all}" in
   preflight) cmd_preflight ;;
   grafana)   cmd_grafana ;;
   watch)     cmd_watch ;;
+  evals-lag) info "Evals lag on traces.raw: $(evals_lag)" ;;
+  clear-evals) cmd_clear_evals ;;
   1)         beat_1 ;;
   2)         beat_2 ;;
   3)         beat_3 ;;
@@ -299,10 +390,10 @@ case "${1:-all}" in
   5)         beat_5 ;;
   6)         beat_6 ;;
   -h|--help)
-    sed -n '2,12p' "$0"
+    sed -n '2,14p' "$0"
     ;;
   *)
-    echo "Usage: $0 [all|preflight|grafana|watch|1|2|3|4|5|6]" >&2
+    echo "Usage: $0 [all|preflight|grafana|watch|evals-lag|clear-evals|1|2|3|4|5|6]" >&2
     exit 1
     ;;
 esac
