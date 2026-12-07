@@ -13,6 +13,8 @@
 # Optional overrides:
 #   NS=tracewell  KUBE_CONTEXT=tracewell-eks  GATEWAY_URL=http://...:8080  WEB_URL=http://...
 #   EVALS_LAG_MAX=500  EVALS_WAIT_TIMEOUT=600   (Beat 2's evals-backlog gate)
+#   EVALS_GATE=ask      ask wait/clear/skip instead of clearing the backlog automatically
+#   BEAT2_FLOOD_DURATION=10s  BEAT2_PROBE_P95_MS=1000   (Beat 2 flood length and the probe's p95 limit)
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -164,7 +166,14 @@ ensure_evals_quiet() {
     return
   fi
 
-  warn "The eval workers are still scoring earlier traces. That load slows the gateway and can fail the p95 check."
+  warn "The eval workers are still scoring earlier traces. That load slows the gateway."
+  if [ "${EVALS_GATE:-auto}" != "ask" ]; then
+    # Default: no prompt, so nothing can stall on stage. Skipping the scoring of old rehearsal traces is fine.
+    cmd_clear_evals
+    info "Letting the cluster settle for 20s..."
+    sleep 20
+    return
+  fi
   local choice
   printf '%s[w]%sait for it to drain, %s[c]%slear it (skips scoring those traces), or %s[s]%skip this check? ' \
     "$BOLD" "$RESET" "$BOLD" "$RESET" "$BOLD" "$RESET"
@@ -274,15 +283,24 @@ beat_2() {
 
   ensure_evals_quiet
 
+  # A short flood: the 429s and the untouched probe show up in 10s, and about 2k traces get through instead of
+  # 6k, so far less eval/ClickHouse work lands on the same 3 nodes. The probe's limit is 1s, not 100 ms: on EKS
+  # every 202 already waits for the Kafka acks=all ack (~40 ms median) plus the trip from this laptop, so what
+  # this beat proves is "never throttled, never failed, still fast", not a 100 ms SLO (loopback only).
   info "Flooding proj_demo at 500 req/s (limit 200 req/s) while probing proj_dev at 10 req/s..."
-  k6 run -e BASE_URL="$GATEWAY_URL" -e SCENARIO=noisy_neighbor loadtest/k6.js
+  # k6 exits non-zero when a threshold trips. Under 'set -e' that would kill the whole demo, so don't let it.
+  if ! k6 run -e BASE_URL="$GATEWAY_URL" -e SCENARIO=noisy_neighbor \
+      -e FLOOD_DURATION="${BEAT2_FLOOD_DURATION:-10s}" -e PROBE_P95_MS="${BEAT2_PROBE_P95_MS:-1000}" \
+      loadtest/k6.js; then
+    warn "k6 reported a failed threshold (see the proj_dev lines above). Carrying on with the demo."
+  fi
 
   info "Fetching a proj_demo trace ID to prove cross-tenant 404..."
   local demo_trace_id
   demo_trace_id="$(curl -s -H 'Authorization: Bearer tw_demo_otherkey' "${GATEWAY_URL}/v1/traces?limit=1" | jq -r '.traces[0].traceId // empty')"
 
   echo
-  cue "In Grafana: point out the 429 spike on proj_demo while proj_dev stayed 202 with low p95 latency."
+  cue "In Grafana: point out the 429 spike on proj_demo while proj_dev stayed 100% 202 (0 failures, never throttled)."
   if [ -n "$demo_trace_id" ]; then
     cue "Open this proj_demo URL while signed in as proj_dev (expect HTTP 404):"
     printf '  %s/traces/%s\n' "$WEB_URL" "$demo_trace_id"

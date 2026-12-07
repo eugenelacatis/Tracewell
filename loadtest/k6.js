@@ -17,7 +17,12 @@
 //
 // Settings (env vars, all optional):
 //   BASE_URL        http://localhost:8080   the gateway. On EKS: the gateway NLB, e.g. http://<nlb-host>:8080
-//   SCENARIO        all                     all | fanout_load | noisy_neighbor
+//   SCENARIO        all                     all | fanout_load | noisy_neighbor | probe_only
+//                                           probe_only is just the 10 rps proj_dev probe, no flood: run it first to
+//                                           see what that tenant's latency is on its own (the baseline)
+//   PROBE_P95_MS    100                     the probe's p95 limit. 100 suits loopback/compose. Against a real
+//                                           cluster a 202 already waits for the Kafka acks=all ack, so compare
+//                                           the flooded p95 with the probe_only p95 and raise this to match
 //   FANOUT_RPS      300                     total requests per second across the 12 tenants
 //   FANOUT_DURATION 2m
 //   FANOUT_TRACES   1                       traces per batch; more means more evals work per request
@@ -45,6 +50,7 @@ const FANOUT_RPS = Number(__ENV.FANOUT_RPS || 300);
 const FANOUT_DURATION = __ENV.FANOUT_DURATION || "2m";
 const FANOUT_TRACES = Number(__ENV.FANOUT_TRACES || 1);
 const FLOOD_DURATION = __ENV.FLOOD_DURATION || "30s";
+const PROBE_P95_MS = Number(__ENV.PROBE_P95_MS || 100);
 const FLOOD_RPS = 500;
 const PROBE_RPS = 10;
 
@@ -52,11 +58,15 @@ const LOAD_KEYS = Array.from({ length: 12 }, (_, i) => `tw_load_${61 + i}`);
 const NOISY_KEY = "tw_demo_otherkey"; // proj_demo
 const PROBE_KEY = "tw_dev_localkey"; // proj_dev
 
-if (!["all", "fanout_load", "noisy_neighbor"].includes(WHICH)) {
-  throw new Error(`SCENARIO must be all, fanout_load or noisy_neighbor (got "${WHICH}")`);
+if (!["all", "fanout_load", "noisy_neighbor", "probe_only"].includes(WHICH)) {
+  throw new Error(`SCENARIO must be all, fanout_load, noisy_neighbor or probe_only (got "${WHICH}")`);
+}
+if (!(PROBE_P95_MS > 0)) {
+  throw new Error(`PROBE_P95_MS must be a positive number of milliseconds (got "${__ENV.PROBE_P95_MS}")`);
 }
 const runFanout = WHICH === "all" || WHICH === "fanout_load";
 const runNoisy = WHICH === "all" || WHICH === "noisy_neighbor";
+const runProbeOnly = WHICH === "probe_only";
 
 function seconds(d) {
   const m = /^(\d+)(s|m|h)$/.exec(d);
@@ -71,6 +81,21 @@ const fanoutStart = runNoisy ? `${noisyEnd + 10}s` : "0s";
 
 const scenarios = {};
 const thresholds = {};
+
+if (runProbeOnly) {
+  // The baseline: the same probe with nobody flooding next to it. Same scenario name as the flooded run so
+  // the output lines up, and the only threshold is that nothing fails.
+  scenarios.noisy_neighbor_probe = {
+    executor: "constant-arrival-rate",
+    exec: "probe",
+    rate: PROBE_RPS,
+    timeUnit: "1s",
+    duration: FLOOD_DURATION,
+    preAllocatedVUs: 5,
+    maxVUs: 20,
+  };
+  thresholds["http_req_failed{scenario:noisy_neighbor_probe}"] = ["rate==0"];
+}
 
 if (runNoisy) {
   scenarios.noisy_neighbor = {
@@ -92,7 +117,7 @@ if (runNoisy) {
     maxVUs: 20,
   };
   // The point of the beat: the well-behaved tenant stays fast and is never throttled.
-  thresholds["http_req_duration{scenario:noisy_neighbor_probe}"] = ["p(95)<100"];
+  thresholds["http_req_duration{scenario:noisy_neighbor_probe}"] = [`p(95)<${PROBE_P95_MS}`];
   thresholds["http_req_failed{scenario:noisy_neighbor_probe}"] = ["rate==0"];
   // ...while the flooder really was rate limited.
   thresholds["flood_rate_limited"] = ["count>0"];
@@ -203,6 +228,7 @@ export function setup() {
   const keys = [];
   if (runFanout) keys.push(...LOAD_KEYS);
   if (runNoisy) keys.push(NOISY_KEY, PROBE_KEY);
+  if (runProbeOnly) keys.push(PROBE_KEY);
   const bad = [];
   for (const key of keys) {
     const res = ingest(key, 1, { tags: { name: "setup" } });
