@@ -1,5 +1,7 @@
 # Tracewell Demo Runbook
 
+> For the 60-second recorded version (under the 90-second cap), use [docs/DEMO_60S.md](DEMO_60S.md) with `./docs/demo.sh quick-prep` and `./docs/demo.sh quick`.
+
 6 beats (~8 minutes) on AWS EKS, driven by [docs/demo.sh](demo.sh) from Robbie's Mac (the machine with EKS `kubectl` access). Every Tracewell service runs on AWS EKS; the Mac only sends client traffic to the public Gateway NLB and runs `kubectl` against the EKS control plane.
 
 ## 5 minutes before the demo

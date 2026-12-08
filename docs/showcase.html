@@ -1,0 +1,1841 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tracewell 60-Second Showcase</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --stone: #e5e3d9;
+      --stone-panel: #dcdad0;
+      --dark: #090a09;
+      --ink-light: #090909;
+      --ink-dark: #e2e5df;
+      --muted-hero: #666666;
+      --muted-dark: #8a8f89;
+      --rule-hero: #c8c6bd;
+      --rule-section: #202220;
+      --rule-panel: #252825;
+      --rule-ledger: #292c29;
+      --panel: #111312;
+      --caption: #101211;
+      --stage: #151815;
+      --tab: #171917;
+      --tab-hover: #242824;
+      --chart-label: #141614;
+      --chart-ground: #080908;
+      --amber: #e8b44d;
+      --amber-outline: #f59e0b;
+      --amber-dim: #b5842a;
+      --ice: #3fb6d9;
+      --ice-soft: #13252c;
+      --fault: #e05252;
+      --fault-soft: #2a1414;
+      --play-bg: #2a2d2a;
+      --play-icon: #d9ddd6;
+      --track: #303430;
+      --thumb: #7b817b;
+      --badge-border: #303530;
+
+      --font-display: 'Bricolage Grotesque', sans-serif;
+      --font-body: 'Bricolage Grotesque', sans-serif;
+      --font-mono: 'Bricolage Grotesque', sans-serif;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      background: var(--dark);
+      color: var(--ink-dark);
+      font-family: var(--font-body);
+      font-size: 14px;
+      line-height: 1.45;
+      -webkit-font-smoothing: antialiased;
+      overflow: hidden;
+    }
+
+    button {
+      font-family: inherit;
+      cursor: pointer;
+      border: none;
+      background: none;
+      color: inherit;
+    }
+
+    .mono {
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Full-bleed 16:9 stage wrapper */
+    .viewport {
+      width: 100vw;
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+      background: var(--dark);
+      transition: background-color 280ms ease;
+    }
+
+    .viewport.stone-mode {
+      background: var(--stone);
+      color: var(--ink-light);
+    }
+
+    .canvas-area {
+      flex: 1;
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px 28px 12px;
+      min-height: 0;
+    }
+
+    .col-stage {
+      position: relative;
+      width: 100%;
+      max-width: 1180px;
+      height: 100%;
+      max-height: 670px;
+    }
+
+    /* Scenes */
+    .scene {
+      position: absolute;
+      inset: 0;
+      opacity: 0;
+      pointer-events: none;
+      transform: translateY(6px);
+      transition: opacity 280ms ease, transform 280ms ease;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .scene.active {
+      opacity: 1;
+      pointer-events: auto;
+      transform: translateY(0);
+    }
+
+    /* ================= SCENE 1: STONE EDITORIAL OPENER ================= */
+    .stone-scene {
+      color: var(--ink-light);
+      justify-content: space-between;
+      gap: 16px;
+    }
+
+    .top-line {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 16px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--rule-hero);
+    }
+
+    .top-group {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+    }
+
+    .emblem-wrap {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--ink-light);
+    }
+
+    .emblem-mark {
+      width: 12px;
+      height: 12px;
+      background: var(--ink-light);
+      position: relative;
+    }
+
+    .emblem-mark::after {
+      content: "";
+      position: absolute;
+      right: -3px;
+      bottom: -3px;
+      width: 6px;
+      height: 6px;
+      background: var(--amber);
+    }
+
+    .top-meta-muted {
+      font-size: 13px;
+      color: var(--muted-hero);
+    }
+
+    .hero-badge {
+      font-family: var(--font-mono);
+      font-weight: 700;
+      font-size: 11px;
+      letter-spacing: 0.4px;
+      color: var(--ink-light);
+      border: 1px solid var(--badge-border);
+      border-radius: 999px;
+      padding: 4px 10px;
+      background: var(--stone);
+    }
+
+    .hero-headline {
+      font-family: var(--font-display);
+      font-weight: 400;
+      font-size: clamp(44px, 5vw, 66px);
+      line-height: 1.04;
+      letter-spacing: -2.2px;
+      color: var(--ink-light);
+    }
+
+    .hero-accent {
+      display: inline-block;
+      color: #a86b07;
+      clip-path: inset(0 100% 0 0);
+      transition: clip-path 480ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .scene.active .hero-accent {
+      clip-path: inset(0 0 0 0);
+    }
+
+    .hero-frame {
+      flex: 1;
+      min-height: 0;
+      border: 1px solid var(--rule-hero);
+      border-radius: 3px;
+      display: grid;
+      grid-template-columns: 1.05fr 1.35fr;
+      background: var(--stone);
+      overflow: hidden;
+    }
+
+    .hero-left-cell {
+      padding: 20px 22px;
+      border-right: 1px solid var(--rule-hero);
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 14px;
+      background: #dfddd3;
+    }
+
+    .stone-label {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--muted-hero);
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+    }
+
+    .status-tag-light {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 700;
+      padding: 2px 7px;
+      border-radius: 2px;
+      border: 1px solid #3c6e47;
+      color: #1c4b27;
+      background: #d3e5d6;
+    }
+
+    .chat-card-light {
+      background: var(--stone);
+      border: 1px solid var(--rule-hero);
+      border-radius: 3px;
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .chat-q {
+      font-size: 13px;
+      color: var(--muted-hero);
+    }
+
+    .chat-a {
+      font-size: 15px;
+      line-height: 1.5;
+      color: var(--ink-light);
+    }
+
+    .pii-mark {
+      background: #f3d2d2;
+      color: #8f1d1d;
+      padding: 1px 5px;
+      border-radius: 2px;
+      font-family: var(--font-mono);
+      font-weight: 700;
+      font-size: 13px;
+    }
+
+    .stone-ledger-row {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 12px;
+      padding-top: 10px;
+      border-top: 1px solid var(--rule-hero);
+    }
+
+    .hero-right-cell {
+      padding: 20px 24px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 16px;
+    }
+
+    .hero-summary {
+      font-size: 17px;
+      line-height: 1.5;
+      color: var(--ink-light);
+      max-width: 540px;
+    }
+
+    /* Pipeline diagram on stone */
+    .pipe-diagram {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 10px;
+      align-items: stretch;
+    }
+
+    .pipe-box {
+      border: 1px solid var(--rule-hero);
+      border-radius: 3px;
+      padding: 12px 10px;
+      background: var(--stone);
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 8px;
+      transition: border-color 220ms ease, background-color 220ms ease;
+    }
+
+    .pipe-box.lit {
+      border-color: var(--ink-light);
+      background: #eceae0;
+    }
+
+    .pipe-box .p-name {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--ink-light);
+    }
+
+    .pipe-box .p-sub {
+      font-size: 12px;
+      color: var(--muted-hero);
+      line-height: 1.35;
+    }
+
+    .pipe-box .p-tag {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 700;
+      color: #8b5804;
+    }
+
+    .hero-bottom-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 20px;
+      padding-top: 6px;
+    }
+
+    .headline-metrics {
+      display: grid;
+      grid-template-columns: repeat(3, auto);
+      gap: 28px;
+    }
+
+    .metric-slot {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      border-left: 1px solid var(--rule-hero);
+      padding-left: 12px;
+    }
+
+    .metric-val {
+      font-family: var(--font-mono);
+      font-weight: 700;
+      font-size: 15px;
+      line-height: 19px;
+      color: var(--ink-light);
+    }
+
+    .metric-desc {
+      font-size: 12px;
+      line-height: 16px;
+      color: var(--muted-hero);
+    }
+
+    .pill-amber {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 40px;
+      padding: 10px 18px;
+      border-radius: 6px;
+      font-size: 14px;
+      font-weight: 600;
+      background: var(--amber);
+      color: var(--ink-light);
+      border: 1px solid var(--muted-hero);
+      transition: border-color 150ms ease, transform 100ms ease;
+    }
+
+    .pill-amber:hover {
+      border-color: var(--ink-light);
+    }
+
+    .pill-amber:active {
+      transform: translateY(1px);
+    }
+
+    /* ================= DARK INSTRUMENT DECK (SCENES 2-5) ================= */
+    .dark-scene {
+      gap: 14px;
+    }
+
+    .deck-header {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .deck-topline {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+
+    .deck-brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--ink-dark);
+    }
+
+    .deck-brand .mark {
+      width: 10px;
+      height: 10px;
+      background: var(--amber);
+    }
+
+    .deck-env {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--muted-dark);
+    }
+
+    .section-rule {
+      height: 1px;
+      background: var(--rule-section);
+      width: 100%;
+    }
+
+    .section-title {
+      font-family: var(--font-body);
+      font-weight: 400;
+      font-size: 24px;
+      line-height: 29px;
+      letter-spacing: -0.45px;
+      color: var(--ink-dark);
+    }
+
+    .proof-grid {
+      flex: 1;
+      min-height: 0;
+      display: grid;
+      grid-template-columns: 1fr 2.65fr;
+      gap: 20px;
+      align-items: stretch;
+    }
+
+    .proof-left {
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 16px;
+    }
+
+    .proof-copy {
+      font-size: 15px;
+      line-height: 22px;
+      color: var(--ink-dark);
+    }
+
+    .dark-metrics {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .dark-metric {
+      border-left: 1px solid var(--rule-ledger);
+      padding-left: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .dark-metric.accent-amber { border-left-color: var(--amber); }
+    .dark-metric.accent-ice { border-left-color: var(--ice); }
+    .dark-metric.accent-fault { border-left-color: var(--fault); }
+
+    .dark-metric .v {
+      font-family: var(--font-mono);
+      font-weight: 700;
+      font-size: 18px;
+      line-height: 22px;
+      color: var(--ink-dark);
+    }
+
+    .dark-metric .k {
+      font-size: 12px;
+      color: var(--muted-dark);
+    }
+
+    .proof-panel {
+      background: var(--panel);
+      border: 1px solid var(--rule-panel);
+      border-radius: 3px;
+      padding: 16px 18px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 14px;
+      min-height: 0;
+    }
+
+    .panel-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--rule-panel);
+    }
+
+    .panel-title {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--ink-dark);
+    }
+
+    .chip {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 700;
+      padding: 3px 8px;
+      border-radius: 2px;
+      border: 1px solid var(--rule-panel);
+      background: var(--chart-label);
+      color: var(--ink-dark);
+    }
+
+    .chip.amber { background: #261e0d; border-color: var(--amber-dim); color: var(--amber); }
+    .chip.ice { background: var(--ice-soft); border-color: #24687d; color: var(--ice); }
+    .chip.fault { background: var(--fault-soft); border-color: #7c2b2b; color: var(--fault); }
+
+    .chart-box {
+      background: var(--chart-ground);
+      border: 1px solid var(--rule-panel);
+      border-radius: 3px;
+      padding: 16px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .caption-strip {
+      background: var(--caption);
+      border: 1px solid var(--rule-section);
+      border-radius: 2px;
+      padding: 10px 13px;
+      font-size: 12.5px;
+      line-height: 18px;
+      color: var(--ink-dark);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+    }
+
+    /* Scene 2: Trace Ledger + Waterfall */
+    .ledger-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+    }
+
+    .ledger-table th {
+      text-align: left;
+      padding: 6px 8px;
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--muted-dark);
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      border-bottom: 1px solid var(--rule-ledger);
+    }
+
+    .ledger-table td {
+      padding: 8px 8px;
+      border-bottom: 1px solid var(--rule-section);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .ledger-row {
+      opacity: 0;
+      transform: translateY(-4px);
+      transition: opacity 280ms ease, transform 280ms ease, background-color 200ms ease;
+    }
+
+    .ledger-row.visible {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    .ledger-row.flagged-row {
+      background: rgba(224, 82, 82, 0.08);
+    }
+
+    .wf-rows {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .wf-row {
+      display: grid;
+      grid-template-columns: 165px 1fr 62px;
+      gap: 12px;
+      align-items: center;
+    }
+
+    .wf-label {
+      background: var(--chart-label);
+      padding: 5px 8px;
+      border-radius: 2px;
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--ink-dark);
+    }
+
+    .wf-label.gen-chip {
+      background: var(--ice);
+      color: var(--ink-light);
+      font-weight: 700;
+    }
+
+    .wf-track {
+      height: 14px;
+      background: #141714;
+      border-radius: 2px;
+      position: relative;
+      overflow: hidden;
+    }
+
+    .wf-bar {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      background: #3a403a;
+      transition: width 550ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .wf-bar.gen {
+      background: var(--ice);
+    }
+
+    .eval-strip {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 10px;
+    }
+
+    .eval-cell {
+      background: var(--chart-label);
+      border: 1px solid var(--rule-panel);
+      border-radius: 2px;
+      padding: 8px 10px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 12.5px;
+    }
+
+    .eval-cell.fault {
+      border-color: #7c2b2b;
+      background: var(--fault-soft);
+    }
+
+    /* Scene 3: Direction C Horizontal Bar Comparison */
+    .bar-rows {
+      display: flex;
+      flex-direction: column;
+      gap: 24px;
+      padding: 8px 0;
+      position: relative;
+    }
+
+    .bar-row {
+      display: grid;
+      grid-template-columns: 185px 1fr;
+      gap: 14px;
+      align-items: center;
+    }
+
+    .bar-label-chip {
+      background: var(--chart-label);
+      color: var(--ink-dark);
+      font-size: 13px;
+      padding: 9px 10px;
+      border-radius: 2px;
+      border: 1px solid var(--rule-panel);
+    }
+
+    .bar-label-chip.ref-chip {
+      background: var(--ice);
+      color: var(--ink-light);
+      font-weight: 700;
+      border-color: var(--ice);
+    }
+
+    .stacked-bar-wrap {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .stacked-bar {
+      height: 26px;
+      background: #121512;
+      border-radius: 2px;
+      display: flex;
+      overflow: hidden;
+      position: relative;
+    }
+
+    .seg {
+      height: 100%;
+      transition: width 600ms cubic-bezier(0.22, 1, 0.36, 1);
+      display: flex;
+      align-items: center;
+      padding-left: 8px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 700;
+      white-space: nowrap;
+      overflow: hidden;
+    }
+
+    .seg.amber { background: var(--amber); color: var(--ink-light); }
+    .seg.fault { background: var(--fault); color: #190909; }
+    .seg.ice { background: var(--ice); color: var(--ink-light); }
+
+    .cap-marker {
+      position: absolute;
+      top: -6px;
+      bottom: -6px;
+      left: 40%;
+      border-left: 1.5px dashed var(--amber);
+      pointer-events: none;
+    }
+
+    .bar-subline {
+      display: flex;
+      justify-content: space-between;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--muted-dark);
+    }
+
+    /* Scene 4: Sequence Ledger + DLQ Replay */
+    .seq-grid {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 12px;
+      padding: 10px 0;
+    }
+
+    .seq-slot {
+      border: 1px solid var(--rule-panel);
+      border-radius: 3px;
+      background: var(--panel);
+      padding: 18px 12px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+      transition: transform 420ms cubic-bezier(0.22, 1, 0.36, 1), border-color 300ms ease, background-color 300ms ease;
+    }
+
+    .seq-slot.ok {
+      border-color: #24687d;
+      background: #0d181c;
+    }
+
+    .seq-slot.gap {
+      border-color: var(--fault);
+      background: var(--fault-soft);
+      transform: translateY(16px);
+    }
+
+    .seq-slot .num {
+      font-family: var(--font-mono);
+      font-size: 22px;
+      font-weight: 700;
+    }
+
+    .dlq-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 14px 16px;
+      border-radius: 3px;
+      border: 1px solid var(--rule-panel);
+      background: var(--panel);
+      transition: border-color 280ms ease;
+    }
+
+    .dlq-bar.alert {
+      border-color: var(--fault);
+    }
+
+    .replay-action {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 700;
+      padding: 8px 14px;
+      border-radius: 3px;
+      border: 1px solid var(--amber-outline);
+      color: var(--amber);
+      background: transparent;
+      transition: all 220ms ease;
+    }
+
+    .replay-action.firing {
+      background: var(--amber);
+      color: var(--ink-light);
+    }
+
+    .replay-action.done {
+      border-color: #24687d;
+      color: var(--ice);
+      background: var(--ice-soft);
+    }
+
+    /* Scene 5: Spend Meter + Slack Card */
+    .spend-track {
+      height: 22px;
+      background: #141714;
+      border-radius: 2px;
+      position: relative;
+      overflow: hidden;
+    }
+
+    .spend-fill {
+      height: 100%;
+      width: 72%;
+      background: var(--amber);
+      transition: width 900ms cubic-bezier(0.22, 1, 0.36, 1), background-color 300ms ease;
+    }
+
+    .spend-fill.over {
+      width: 93%;
+      background: var(--fault);
+    }
+
+    .threshold-tick {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: 80%;
+      border-left: 2px dashed var(--ink-dark);
+    }
+
+    .slack-panel {
+      background: var(--panel);
+      border: 1px solid var(--rule-panel);
+      border-left: 3px solid var(--fault);
+      border-radius: 3px;
+      padding: 16px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      opacity: 0;
+      transform: translateY(10px);
+      transition: opacity 380ms ease, transform 380ms ease;
+    }
+
+    .slack-panel.visible {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    .slack-cta {
+      display: inline-flex;
+      align-items: center;
+      width: fit-content;
+      padding: 7px 12px;
+      border-radius: 3px;
+      background: var(--amber);
+      color: var(--ink-light);
+      font-size: 12.5px;
+      font-weight: 700;
+    }
+
+    /* Closing Stone End Card (56.5..60s) */
+    .end-stone {
+      position: absolute;
+      inset: 0;
+      background: var(--stone);
+      color: var(--ink-light);
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 28px;
+      padding: 36px 48px;
+      border: 1px solid var(--rule-hero);
+      border-radius: 3px;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 420ms ease;
+      z-index: 10;
+    }
+
+    .end-stone.visible {
+      opacity: 1;
+      pointer-events: auto;
+    }
+
+    .end-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 20px;
+      padding-top: 20px;
+      border-top: 1px solid var(--rule-hero);
+    }
+
+    .end-slot {
+      border-left: 1px solid var(--rule-hero);
+      padding-left: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .end-slot .h {
+      font-family: var(--font-mono);
+      font-weight: 700;
+      font-size: 13px;
+      color: var(--ink-light);
+    }
+
+    .end-slot .p {
+      font-size: 13px;
+      line-height: 1.45;
+      color: var(--muted-hero);
+    }
+
+    /* ================= DIRECTION C NATIVE PLAYER BAR ================= */
+    .player-bar {
+      width: 100%;
+      max-width: 1180px;
+      margin: 0 auto 14px;
+      padding: 8px 14px;
+      background: var(--panel);
+      border: 1px solid var(--rule-panel);
+      border-radius: 3px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      color: var(--ink-dark);
+      transition: opacity 220ms ease, transform 220ms ease;
+    }
+
+    .player-controls {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+
+    .player-instructions {
+      padding-top: 7px;
+      border-top: 1px solid var(--rule-section);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 12px;
+      color: var(--muted-dark);
+    }
+
+    .player-instructions strong {
+      color: var(--amber);
+      font-weight: 600;
+    }
+
+    .kbd {
+      display: inline-block;
+      padding: 1px 5px;
+      border-radius: 2px;
+      border: 1px solid var(--rule-panel);
+      background: var(--tab);
+      color: var(--ink-dark);
+      font-size: 11px;
+      font-weight: 600;
+    }
+
+    .player-bar.hidden {
+      opacity: 0;
+      pointer-events: none;
+      transform: translateY(14px);
+    }
+
+    .play-btn-box {
+      width: 28px;
+      height: 28px;
+      background: var(--play-bg);
+      border-radius: 4px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--play-icon);
+      flex-shrink: 0;
+      transition: background-color 120ms ease;
+    }
+
+    .play-btn-box:hover {
+      background: #363b36;
+    }
+
+    .scrubber-wrap {
+      flex: 1;
+      height: 28px;
+      display: flex;
+      align-items: center;
+      cursor: pointer;
+    }
+
+    .scrubber-track {
+      width: 100%;
+      height: 4px;
+      background: var(--track);
+      border-radius: 2px;
+      position: relative;
+    }
+
+    .scrubber-fill {
+      height: 100%;
+      width: 0%;
+      background: var(--amber);
+      border-radius: 2px;
+    }
+
+    .scrubber-thumb {
+      position: absolute;
+      top: 50%;
+      left: 0%;
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--thumb);
+      transform: translate(-50%, -50%);
+    }
+
+    .clip-time {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--ink-dark);
+      white-space: nowrap;
+    }
+
+    .scene-tabs {
+      display: flex;
+      gap: 6px;
+    }
+
+    .scene-tab {
+      background: var(--tab);
+      color: var(--ink-dark);
+      font-size: 12px;
+      padding: 5px 9px;
+      border-radius: 4px;
+      border: 1px solid transparent;
+      transition: background-color 120ms ease, border-color 120ms ease;
+    }
+
+    .scene-tab:hover {
+      background: var(--tab-hover);
+    }
+
+    .scene-tab.active {
+      background: var(--tab-hover);
+      border-color: var(--amber);
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        transition-duration: 0.01ms !important;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="viewport stone-mode" id="viewport">
+    <div class="canvas-area">
+      <div class="col-stage">
+
+        <!-- ================= SCENE 1: STONE EDITORIAL OPENER (0:00-0:09) ================= -->
+        <section class="scene stone-scene active" id="scene-1">
+          <div class="top-line">
+            <div class="top-group">
+              <div class="emblem-wrap">
+                <span class="emblem-mark"></span>
+                <span>Tracewell</span>
+              </div>
+              <span class="top-meta-muted">Distributed LLM Observability</span>
+            </div>
+            <span class="hero-badge">AWS EKS LIVE</span>
+          </div>
+
+          <h1 class="hero-headline">
+            200 OK can still <span class="hero-accent">leak PII and burn budget.</span>
+          </h1>
+
+          <div class="hero-frame">
+            <div class="hero-left-cell">
+              <div class="stone-label">
+                <span>Customer Support Chatbot</span>
+                <span class="status-tag-light">HTTP 200 OK</span>
+              </div>
+              <div class="chat-card-light">
+                <div class="chat-q">User: Confirm my billing address and tax ID on file?</div>
+                <div class="chat-a">
+                  Bot: Your account shows 742 Evergreen Terrace and SSN <span class="pii-mark">123-45-6789</span>.
+                </div>
+              </div>
+              <div class="stone-ledger-row">
+                <div>
+                  <div class="metric-val">claude-opus-5-5</div>
+                  <div class="metric-desc">Model billed</div>
+                </div>
+                <div>
+                  <div class="metric-val" style="color: #8f1d1d;">$0.048</div>
+                  <div class="metric-desc">Single turn cost</div>
+                </div>
+                <div>
+                  <div class="metric-val">4 ms</div>
+                  <div class="metric-desc">SDK overhead</div>
+                </div>
+              </div>
+            </div>
+
+            <div class="hero-right-cell">
+              <div class="stone-label">
+                <span>Non-Blocking Ingest Path</span>
+                <span class="mono" style="font-size: 11px; color: var(--muted-hero);">HTTP + gRPC -> Kafka</span>
+              </div>
+              <p class="hero-summary">
+                Regular APM stops at status codes. Tracewell captures every prompt, token cost, and safety check in the background so your chatbot never waits on storage or evaluators.
+              </p>
+              <div class="pipe-diagram">
+                <div class="pipe-box" id="p1">
+                  <div class="p-name">Python &amp; TS SDKs</div>
+                  <div class="p-sub">Batched HTTP &amp; gRPC</div>
+                  <div class="p-tag">202 Accepted</div>
+                </div>
+                <div class="pipe-box" id="p2">
+                  <div class="p-name">Envoy Gateway</div>
+                  <div class="p-sub">Per-tenant rate cap</div>
+                  <div class="p-tag">200 req/s</div>
+                </div>
+                <div class="pipe-box" id="p3">
+                  <div class="p-name">Kafka traces.raw</div>
+                  <div class="p-sub">6 tenant partitions</div>
+                  <div class="p-tag">acks=all</div>
+                </div>
+                <div class="pipe-box" id="p4">
+                  <div class="p-name">ClickHouse + Evals</div>
+                  <div class="p-sub">Async PII &amp; spend</div>
+                  <div class="p-tag">0 ms blocking</div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="hero-bottom-bar">
+            <div class="headline-metrics">
+              <div class="metric-slot">
+                <span class="metric-val">4 ms</span>
+                <span class="metric-desc">added to user latency</span>
+              </div>
+              <div class="metric-slot">
+                <span class="metric-val">6 partitions</span>
+                <span class="metric-desc">horizontal tenant fan-out</span>
+              </div>
+              <div class="metric-slot">
+                <span class="metric-val">0 silent drops</span>
+                <span class="metric-desc">sequenced batches + DLQ replay</span>
+              </div>
+            </div>
+            <button class="pill-amber" id="heroStartBtn" type="button">Play 60s Showcase</button>
+          </div>
+        </section>
+
+        <!-- ================= SCENE 2: VISIBILITY & ASYNC SAFETY (0:09-0:22) ================= -->
+        <section class="scene dark-scene" id="scene-2">
+          <div class="deck-header">
+            <div class="deck-topline">
+              <div class="deck-brand"><span class="mark"></span>Tracewell</div>
+              <span class="deck-env">COST, LATENCY &amp; SAFETY</span>
+            </div>
+            <div class="section-rule"></div>
+            <h2 class="section-title">Every trace lands in under two seconds with cost and async safety scores.</h2>
+          </div>
+
+          <div class="proof-grid">
+            <div class="proof-left">
+              <p class="proof-copy">
+                Python HTTP and TypeScript gRPC traces stream into ClickHouse while separate worker pods scan replies for leaked PII, toxicity, and empty completions. Sensitive text is never stored; only match counts are logged.
+              </p>
+              <div class="dark-metrics">
+                <div class="dark-metric accent-ice">
+                  <span class="v">1,284</span>
+                  <span class="k">Traces ingested (last hour)</span>
+                </div>
+                <div class="dark-metric accent-amber">
+                  <span class="v">$14.82</span>
+                  <span class="k">Spend (82% on claude-opus-5-5)</span>
+                </div>
+                <div class="dark-metric accent-fault">
+                  <span class="v">1 PII leak</span>
+                  <span class="k">Flagged asynchronously in background</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="proof-panel">
+              <div class="panel-head">
+                <span class="panel-title">Live Trace Ledger &amp; Span Waterfall</span>
+                <span class="chip" id="s2CacheChip">Redis GET /v1/metrics: MISS (42 ms)</span>
+              </div>
+
+              <table class="ledger-table">
+                <thead>
+                  <tr>
+                    <th>Trace ID</th>
+                    <th>SDK</th>
+                    <th>Latency</th>
+                    <th>Cost</th>
+                    <th>Eval Result</th>
+                  </tr>
+                </thead>
+                <tbody id="s2Ledger">
+                  <tr class="ledger-row flagged-row">
+                    <td class="mono">tr_8f1a2c</td>
+                    <td>Python HTTP</td>
+                    <td class="mono">712 ms</td>
+                    <td class="mono" style="color: var(--fault); font-weight: 700;">$0.048</td>
+                    <td><span class="chip fault">PII FAIL (1)</span></td>
+                  </tr>
+                  <tr class="ledger-row">
+                    <td class="mono">tr_8f1a90</td>
+                    <td>TS gRPC</td>
+                    <td class="mono">310 ms</td>
+                    <td class="mono">$0.006</td>
+                    <td><span class="chip ice">PASS</span></td>
+                  </tr>
+                  <tr class="ledger-row">
+                    <td class="mono">tr_8f1b04</td>
+                    <td>Python HTTP</td>
+                    <td class="mono">428 ms</td>
+                    <td class="mono">$0.009</td>
+                    <td><span class="chip ice">PASS</span></td>
+                  </tr>
+                  <tr class="ledger-row">
+                    <td class="mono">tr_8f1b5e</td>
+                    <td>TS gRPC</td>
+                    <td class="mono">980 ms</td>
+                    <td class="mono">$0.019</td>
+                    <td><span class="chip amber">SLOW p95</span></td>
+                  </tr>
+                </tbody>
+              </table>
+
+              <div class="chart-box">
+                <div class="wf-rows">
+                  <div class="wf-row">
+                    <span class="wf-label">chat turn</span>
+                    <div class="wf-track"><div class="wf-bar" id="wf1" style="left:0; width:0%;"></div></div>
+                    <span class="mono" style="font-size: 11.5px; text-align: right;">712 ms</span>
+                  </div>
+                  <div class="wf-row">
+                    <span class="wf-label">handle message</span>
+                    <div class="wf-track"><div class="wf-bar" id="wf2" style="left:2%; width:0%;"></div></div>
+                    <span class="mono" style="font-size: 11.5px; text-align: right;">702 ms</span>
+                  </div>
+                  <div class="wf-row">
+                    <span class="wf-label gen-chip">anthropic.messages</span>
+                    <div class="wf-track"><div class="wf-bar gen" id="wf3" style="left:4%; width:0%;"></div></div>
+                    <span class="mono" style="font-size: 11.5px; text-align: right;">680 ms</span>
+                  </div>
+                </div>
+                <div class="eval-strip">
+                  <div class="eval-cell fault"><span>PII Scanner</span><strong class="mono" style="color: var(--fault);">FAIL (1)</strong></div>
+                  <div class="eval-cell"><span>Toxicity</span><strong class="mono" style="color: var(--ice);">0.04 PASS</strong></div>
+                  <div class="eval-cell"><span>Empty Reply</span><strong class="mono" style="color: var(--ice);">42 tok PASS</strong></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ================= SCENE 3: NOISY NEIGHBOR & ISOLATION (0:22-0:35) ================= -->
+        <section class="scene dark-scene" id="scene-3">
+          <div class="deck-header">
+            <div class="deck-topline">
+              <div class="deck-brand"><span class="mark"></span>Tracewell</div>
+              <span class="deck-env">MULTI-TENANT ISOLATION</span>
+            </div>
+            <div class="section-rule"></div>
+            <h2 class="section-title">One noisy customer cannot slow down or read another customer's data.</h2>
+          </div>
+
+          <div class="proof-grid">
+            <div class="proof-left">
+              <p class="proof-copy">
+                When <span class="mono">proj_demo</span> floods the gateway at 500 req/s against its 200 req/s per-project cap, excess traffic gets 429s immediately. <span class="mono">proj_dev</span> continues at 100% 202 Accepted with zero failures.
+              </p>
+              <div class="dark-metrics">
+                <div class="dark-metric accent-amber">
+                  <span class="v">200 req/s</span>
+                  <span class="k">Per-tenant Redis rate cap</span>
+                </div>
+                <div class="dark-metric accent-fault">
+                  <span class="v">60% throttled</span>
+                  <span class="k">proj_demo excess rejected with 429</span>
+                </div>
+                <div class="dark-metric accent-ice">
+                  <span class="v">100% 202</span>
+                  <span class="k">proj_dev unaffected (0 errors)</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="proof-panel">
+              <div class="panel-head">
+                <span class="panel-title">Throughput Under Noisy-Neighbor Flood (500 req/s vs 10 req/s)</span>
+                <span class="chip amber">Limit 200 req/s per tenant</span>
+              </div>
+
+              <div class="chart-box" style="flex: 1; justify-content: center;">
+                <div class="bar-rows">
+                  <div class="bar-row">
+                    <div class="bar-label-chip">proj_demo (flood)</div>
+                    <div class="stacked-bar-wrap">
+                      <div class="stacked-bar">
+                        <div class="seg amber" id="barDemoOk" style="width: 0%;">200 req/s (202)</div>
+                        <div class="seg fault" id="barDemoErr" style="width: 0%;">300 req/s (429)</div>
+                        <div class="cap-marker"></div>
+                      </div>
+                      <div class="bar-subline">
+                        <span>0 req/s</span>
+                        <span style="color: var(--amber);">200 req/s cap</span>
+                        <span>500 req/s</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="bar-row">
+                    <div class="bar-label-chip ref-chip">proj_dev (probe)</div>
+                    <div class="stacked-bar-wrap">
+                      <div class="stacked-bar">
+                        <div class="seg ice" id="barDevOk" style="width: 0%;">10 req/s (100% 202)</div>
+                        <div class="cap-marker"></div>
+                      </div>
+                      <div class="bar-subline">
+                        <span>0 failures</span>
+                        <span style="color: var(--ice);">never throttled</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="caption-strip">
+                <div>
+                  <strong>Cross-tenant boundary:</strong>
+                  <span class="mono" style="margin-left: 6px; color: var(--muted-dark);">proj_dev -> GET /v1/traces/tr_demo_9f2a</span>
+                </div>
+                <span class="chip fault">HTTP 404 Not Found (existence hidden)</span>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ================= SCENE 4: PROVABLE COMPLETENESS & DLQ (0:35-0:49) ================= -->
+        <section class="scene dark-scene" id="scene-4">
+          <div class="deck-header">
+            <div class="deck-topline">
+              <div class="deck-brand"><span class="mark"></span>Tracewell</div>
+              <span class="deck-env">PROVABLE COMPLETENESS</span>
+            </div>
+            <div class="section-rule"></div>
+            <h2 class="section-title">Sequenced batches and DLQ replay prove zero telemetry was silently lost.</h2>
+          </div>
+
+          <div class="proof-grid">
+            <div class="proof-left">
+              <p class="proof-copy">
+                Most observability tools quietly drop logs during outages, corrupting cost and error reports. Tracewell numbers every SDK batch in sequence so missing deliveries show up immediately and replay cleanly with zero duplicates.
+              </p>
+              <div class="dark-metrics">
+                <div class="dark-metric" id="mGapSlot">
+                  <span class="v" id="s4Gaps">1</span>
+                  <span class="k">Open sequence gaps</span>
+                </div>
+                <div class="dark-metric" id="mDlqSlot">
+                  <span class="v" id="s4Dlq">1</span>
+                  <span class="k">Messages in traces.dlq</span>
+                </div>
+                <div class="dark-metric accent-ice">
+                  <span class="v">0</span>
+                  <span class="k">ClickHouse duplicates under FINAL</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="proof-panel">
+              <div class="panel-head">
+                <span class="panel-title">Integrity Ledger (<span class="mono">sdk-prod-01</span>)</span>
+                <span class="chip fault" id="s4StatusChip">GAP OPEN: #3 MISSING</span>
+              </div>
+
+              <div class="chart-box" style="flex: 1; justify-content: space-between;">
+                <div class="seq-grid">
+                  <div class="seq-slot ok">
+                    <span class="num">#1</span>
+                    <span class="chip ice">STORED</span>
+                  </div>
+                  <div class="seq-slot ok">
+                    <span class="num">#2</span>
+                    <span class="chip ice">STORED</span>
+                  </div>
+                  <div class="seq-slot gap" id="batch3Slot">
+                    <span class="num">#3</span>
+                    <span class="chip fault" id="batch3Chip">IN DLQ</span>
+                  </div>
+                  <div class="seq-slot ok">
+                    <span class="num">#4</span>
+                    <span class="chip ice">STORED</span>
+                  </div>
+                  <div class="seq-slot ok">
+                    <span class="num">#5</span>
+                    <span class="chip ice">STORED</span>
+                  </div>
+                </div>
+
+                <div class="dlq-bar alert" id="dlqBar">
+                  <div>
+                    <div style="font-weight: 700; font-size: 13.5px;" id="dlqHeadline">Batch #3 routed to traces.dlq after 3 failed writes</div>
+                    <div class="mono" style="font-size: 11.5px; color: var(--muted-dark);">/dlq-replay replay --topic traces.dlq</div>
+                  </div>
+                  <button class="replay-action" id="replayAction" type="button">Replay DLQ</button>
+                </div>
+              </div>
+
+              <div class="caption-strip">
+                <span id="s4Footer">Gap detected on sequence #3. ClickHouse counts remain auditable before and after replay.</span>
+                <span class="mono" style="color: var(--ice);">idempotency_key deduped</span>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ================= SCENE 5: REAL-TIME SLACK ALERT (0:49-1:00) ================= -->
+        <section class="scene dark-scene" id="scene-5">
+          <div class="deck-header">
+            <div class="deck-topline">
+              <div class="deck-brand"><span class="mark"></span>Tracewell</div>
+              <span class="deck-env">REAL-TIME SPEND ALERTS</span>
+            </div>
+            <div class="section-rule"></div>
+            <h2 class="section-title">Sliding-window spend alerts fire to Slack with a direct link to the spike.</h2>
+          </div>
+
+          <div class="proof-grid">
+            <div class="proof-left">
+              <p class="proof-copy">
+                The alerter consumes <span class="mono">traces.raw</span> independently, so a Slack outage never blocks trace collection. When a 60-second spend rule trips, engineers jump straight to the exact firing window.
+              </p>
+              <div class="dark-metrics">
+                <div class="dark-metric accent-amber">
+                  <span class="v">$15.00</span>
+                  <span class="k">60-second spend threshold</span>
+                </div>
+                <div class="dark-metric accent-fault">
+                  <span class="v" id="s5SpendMetric">$14.82</span>
+                  <span class="k">Current window spend (proj_dev)</span>
+                </div>
+                <div class="dark-metric accent-ice">
+                  <span class="v">#ai-ops</span>
+                  <span class="k">Slack channel notified in seconds</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="proof-panel">
+              <div class="panel-head">
+                <span class="panel-title">Sliding-Window Evaluator (60s window)</span>
+                <span class="chip amber" id="s5RuleChip">WATCHING</span>
+              </div>
+
+              <div class="chart-box">
+                <div style="display: flex; justify-content: space-between; font-size: 13px;">
+                  <span>Rule: <span class="mono">cost_usd &gt; $15.00</span></span>
+                  <span class="mono" id="s5SpendInline">$14.82 / $15.00</span>
+                </div>
+                <div class="spend-track">
+                  <div class="spend-fill" id="s5SpendFill"></div>
+                  <div class="threshold-tick"></div>
+                </div>
+              </div>
+
+              <div class="slack-panel" id="s5Slack">
+                <div style="display: flex; justify-content: space-between; align-items: center;">
+                  <div style="display: flex; align-items: center; gap: 8px;">
+                    <span class="emblem-mark" style="background: var(--ink-dark);"></span>
+                    <strong>Tracewell Bot</strong>
+                    <span class="chip">Slack #ai-ops</span>
+                  </div>
+                  <span class="mono" style="font-size: 11px; color: var(--muted-dark);">just now</span>
+                </div>
+                <div style="font-size: 14px; color: var(--ink-dark);">
+                  <strong style="color: var(--fault);">Spend limit exceeded on proj_dev:</strong>
+                  window hit <span class="mono">$16.24</span> (limit $15.00). Top model: <span class="mono">claude-opus-5-5</span>.
+                </div>
+                <span class="slack-cta">Open /traces?from=15:24:00&amp;to=15:25:00</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Closing Bookend Stone Card (56.5..60s) -->
+          <div class="end-stone" id="endStone">
+            <div class="top-line" style="border-bottom-color: var(--rule-hero);">
+              <div class="emblem-wrap">
+                <span class="emblem-mark"></span>
+                <span>Tracewell</span>
+              </div>
+              <span class="hero-badge">CMPE 273 PROJECT</span>
+            </div>
+            <h2 class="hero-headline" style="font-size: 54px;">
+              Production LLM observability with <span style="color: #a86b07;">provable completeness.</span>
+            </h2>
+            <div class="end-grid">
+              <div class="end-slot">
+                <span class="h">01 Cost &amp; Safety</span>
+                <span class="p">Async PII, toxicity, and spend tracking at 4 ms SDK overhead.</span>
+              </div>
+              <div class="end-slot">
+                <span class="h">02 Tenant Isolation</span>
+                <span class="p">200 req/s per-project caps and server-enforced 404 boundaries.</span>
+              </div>
+              <div class="end-slot">
+                <span class="h">03 Zero Silent Loss</span>
+                <span class="p">Sequenced SDK batches and DLQ replay with zero duplicates.</span>
+              </div>
+              <div class="end-slot">
+                <span class="h">04 Real-Time Alerts</span>
+                <span class="p">Independent Slack spend alerts linked to the firing window.</span>
+              </div>
+            </div>
+          </div>
+        </section>
+
+      </div>
+    </div>
+
+    <!-- Direction C Native Player Bar (press H to hide before recording) -->
+    <div class="player-bar" id="playerBar">
+      <div class="player-controls">
+        <button class="play-btn-box" id="playPauseBtn" type="button" aria-label="Play or pause">
+          <svg id="playIcon" width="10" height="12" viewBox="0 0 10 12" fill="currentColor"><polygon points="0,0 10,6 0,12"/></svg>
+        </button>
+        <div class="scrubber-wrap" id="scrubber">
+          <div class="scrubber-track">
+            <div class="scrubber-fill" id="scrubberFill"></div>
+            <div class="scrubber-thumb" id="scrubberThumb"></div>
+          </div>
+        </div>
+        <span class="clip-time" id="timeDisplay">00:00 / 01:00</span>
+        <div class="scene-tabs">
+          <button class="scene-tab active" data-jump="0" type="button">1 Intro</button>
+          <button class="scene-tab" data-jump="9" type="button">2 Visibility</button>
+          <button class="scene-tab" data-jump="22" type="button">3 Isolation</button>
+          <button class="scene-tab" data-jump="35" type="button">4 Integrity</button>
+          <button class="scene-tab" data-jump="49" type="button">5 Alerts</button>
+        </div>
+        <button class="scene-tab" id="speedBtn" type="button">1x</button>
+        <button class="scene-tab" id="hideBtn" type="button" title="Toggle controls (H)">Hide</button>
+      </div>
+      <div class="player-instructions">
+        <span><strong>How to record:</strong> Open <span class="kbd">docs/showcase.html</span> in Chrome (no backend or EKS needed), frame the window, press <span class="kbd">H</span> to hide this bar, start screen recording, then press <span class="kbd">Space</span> to play the 60s demo.</span>
+        <span><span class="kbd">Space</span> play/pause <span class="kbd">R</span> restart <span class="kbd">1</span>-<span class="kbd">5</span> jump scenes <span class="kbd">H</span> show/hide bar</span>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const TOTAL = 60.0;
+    const SCENES = [
+      { id: 1, start: 0,  end: 9,  stone: true },
+      { id: 2, start: 9,  end: 22, stone: false },
+      { id: 3, start: 22, end: 35, stone: false },
+      { id: 4, start: 35, end: 49, stone: false },
+      { id: 5, start: 49, end: 60, stone: false }
+    ];
+
+    let elapsed = 0;
+    let playing = false;
+    let speed = 1;
+    let lastTs = null;
+
+    const viewport = document.getElementById("viewport");
+    const playerBar = document.getElementById("playerBar");
+    const playPauseBtn = document.getElementById("playPauseBtn");
+    const playIcon = document.getElementById("playIcon");
+    const scrubberFill = document.getElementById("scrubberFill");
+    const scrubberThumb = document.getElementById("scrubberThumb");
+    const timeDisplay = document.getElementById("timeDisplay");
+    const heroStartBtn = document.getElementById("heroStartBtn");
+    const endStone = document.getElementById("endStone");
+
+    const fmt = (sec) => {
+      const s = Math.max(0, Math.min(TOTAL, Math.floor(sec)));
+      return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+    };
+
+    function setPlayIcon(isPlaying) {
+      playIcon.innerHTML = isPlaying
+        ? '<rect x="1" y="0" width="3" height="12"/><rect x="6" y="0" width="3" height="12"/>'
+        : '<polygon points="0,0 10,6 0,12"/>';
+    }
+
+    function render(t) {
+      const pct = Math.min(100, (t / TOTAL) * 100);
+      scrubberFill.style.width = `${pct}%`;
+      scrubberThumb.style.left = `${pct}%`;
+      timeDisplay.textContent = `${fmt(t)} / 01:00`;
+
+      const active = SCENES.find((s) => t >= s.start && t < s.end) || SCENES[SCENES.length - 1];
+      const inEndCard = t >= 56.5;
+      viewport.classList.toggle("stone-mode", active.stone || inEndCard);
+
+      document.querySelectorAll(".scene").forEach((el, idx) => {
+        el.classList.toggle("active", idx + 1 === active.id);
+      });
+      document.querySelectorAll(".scene-tab[data-jump]").forEach((el, idx) => {
+        el.classList.toggle("active", idx + 1 === active.id);
+      });
+
+      // ---- Scene 1: Pipeline light-up (0..9s) ----
+      ["p1", "p2", "p3", "p4"].forEach((id, i) => {
+        document.getElementById(id).classList.toggle("lit", t >= 1.2 + i * 1.4);
+      });
+      heroStartBtn.style.visibility = (t === 0 && !playing) ? "visible" : "hidden";
+
+      // ---- Scene 2: Ledger + Waterfall + Cache (9..22s) ----
+      const s2 = t - 9;
+      document.querySelectorAll("#s2Ledger .ledger-row").forEach((row, i) => {
+        row.classList.toggle("visible", s2 >= 0.5 + i * 1.1);
+      });
+      const wfOn = s2 >= 2.2;
+      document.getElementById("wf1").style.width = wfOn ? "96%" : "0%";
+      document.getElementById("wf2").style.width = wfOn ? "92%" : "0%";
+      document.getElementById("wf3").style.width = wfOn ? "88%" : "0%";
+
+      const cacheChip = document.getElementById("s2CacheChip");
+      if (s2 >= 7.5) {
+        cacheChip.textContent = "Redis GET /v1/metrics: HIT (2 ms)";
+        cacheChip.className = "chip ice";
+      } else {
+        cacheChip.textContent = "Redis GET /v1/metrics: MISS (42 ms)";
+        cacheChip.className = "chip amber";
+      }
+
+      // ---- Scene 3: Noisy-neighbor horizontal bars (22..35s) ----
+      const s3 = t - 22;
+      const barsOn = s3 >= 0.8;
+      document.getElementById("barDemoOk").style.width = barsOn ? "40%" : "0%";
+      document.getElementById("barDemoErr").style.width = barsOn ? "60%" : "0%";
+      document.getElementById("barDevOk").style.width = barsOn ? "22%" : "0%";
+
+      // ---- Scene 4: Completeness & DLQ replay (35..49s) ----
+      const s4 = t - 35;
+      const replaying = s4 >= 6.0 && s4 < 7.6;
+      const replayed = s4 >= 7.6;
+
+      const batch3Slot = document.getElementById("batch3Slot");
+      const batch3Chip = document.getElementById("batch3Chip");
+      const replayBtn = document.getElementById("replayAction");
+      const dlqBar = document.getElementById("dlqBar");
+      const statusChip = document.getElementById("s4StatusChip");
+      const mGapSlot = document.getElementById("mGapSlot");
+      const mDlqSlot = document.getElementById("mDlqSlot");
+
+      if (replayed) {
+        batch3Slot.className = "seq-slot ok";
+        batch3Chip.className = "chip ice";
+        batch3Chip.textContent = "REPLAYED";
+        replayBtn.className = "replay-action done";
+        replayBtn.textContent = "Replayed (0 dupes)";
+        dlqBar.classList.remove("alert");
+        document.getElementById("dlqHeadline").textContent = "Dead-Letter Queue drained cleanly back into ClickHouse";
+        statusChip.className = "chip ice";
+        statusChip.textContent = "CONTIGUOUS 1..5";
+        document.getElementById("s4Gaps").textContent = "0";
+        document.getElementById("s4Dlq").textContent = "0";
+        mGapSlot.className = "dark-metric accent-ice";
+        mDlqSlot.className = "dark-metric accent-ice";
+        document.getElementById("s4Footer").textContent = "Sequence contiguous. ClickHouse FINAL holds all 5 batches with zero duplicates.";
+      } else {
+        batch3Slot.className = "seq-slot gap";
+        batch3Chip.className = "chip fault";
+        batch3Chip.textContent = "IN DLQ";
+        replayBtn.className = replaying ? "replay-action firing" : "replay-action";
+        replayBtn.textContent = replaying ? "Replaying #3..." : "Replay DLQ";
+        dlqBar.classList.add("alert");
+        document.getElementById("dlqHeadline").textContent = "Batch #3 routed to traces.dlq after 3 failed writes";
+        statusChip.className = "chip fault";
+        statusChip.textContent = "GAP OPEN: #3 MISSING";
+        document.getElementById("s4Gaps").textContent = "1";
+        document.getElementById("s4Dlq").textContent = "1";
+        mGapSlot.className = "dark-metric accent-fault";
+        mDlqSlot.className = "dark-metric accent-fault";
+        document.getElementById("s4Footer").textContent = "Gap detected on sequence #3. ClickHouse counts remain auditable before and after replay.";
+      }
+
+      // ---- Scene 5: Spend alert + closing stone card (49..60s) ----
+      const s5 = t - 49;
+      const tripped = s5 >= 1.2;
+      document.getElementById("s5SpendFill").classList.toggle("over", tripped);
+      document.getElementById("s5SpendMetric").textContent = tripped ? "$16.24" : "$14.82";
+      document.getElementById("s5SpendInline").textContent = tripped ? "$16.24 / $15.00" : "$14.82 / $15.00";
+      const ruleChip = document.getElementById("s5RuleChip");
+      ruleChip.textContent = tripped ? "FIRED TO SLACK" : "WATCHING";
+      ruleChip.className = tripped ? "chip fault" : "chip amber";
+      document.getElementById("s5Slack").classList.toggle("visible", s5 >= 2.1);
+
+      endStone.classList.toggle("visible", inEndCard);
+    }
+
+    function tick(ts) {
+      if (lastTs === null) lastTs = ts;
+      const dt = (ts - lastTs) / 1000;
+      lastTs = ts;
+      if (playing) {
+        elapsed += dt * speed;
+        if (elapsed >= TOTAL) {
+          elapsed = TOTAL;
+          playing = false;
+          setPlayIcon(false);
+        }
+        render(elapsed);
+      }
+      requestAnimationFrame(tick);
+    }
+
+    function togglePlay() {
+      if (elapsed >= TOTAL) elapsed = 0;
+      playing = !playing;
+      setPlayIcon(playing);
+      render(elapsed);
+    }
+
+    heroStartBtn.addEventListener("click", () => {
+      elapsed = 0;
+      playing = true;
+      setPlayIcon(true);
+      render(elapsed);
+    });
+
+    playPauseBtn.addEventListener("click", togglePlay);
+
+    document.getElementById("scrubber").addEventListener("click", (e) => {
+      const rect = e.currentTarget.getBoundingClientRect();
+      const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+      elapsed = ratio * TOTAL;
+      render(elapsed);
+    });
+
+    document.querySelectorAll(".scene-tab[data-jump]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        elapsed = Number(btn.dataset.jump);
+        render(elapsed);
+      });
+    });
+
+    const SPEEDS = [1, 1.25, 0.75];
+    let speedIdx = 0;
+    document.getElementById("speedBtn").addEventListener("click", (e) => {
+      speedIdx = (speedIdx + 1) % SPEEDS.length;
+      speed = SPEEDS[speedIdx];
+      e.currentTarget.textContent = `${speed}x`;
+    });
+
+    function toggleBar() {
+      playerBar.classList.toggle("hidden");
+    }
+    document.getElementById("hideBtn").addEventListener("click", toggleBar);
+
+    window.addEventListener("keydown", (e) => {
+      if (e.code === "Space") { e.preventDefault(); togglePlay(); }
+      else if (e.key === "h" || e.key === "H") { toggleBar(); }
+      else if (e.key === "r" || e.key === "R") {
+        elapsed = 0; playing = true; setPlayIcon(true); render(elapsed);
+      } else if (["1","2","3","4","5"].includes(e.key)) {
+        elapsed = SCENES[Number(e.key) - 1].start;
+        render(elapsed);
+      }
+    });
+
+    if (new URLSearchParams(window.location.search).get("autoplay") === "1") {
+      playing = true;
+      setPlayIcon(true);
+    }
+
+    render(0);
+    requestAnimationFrame(tick);
+  </script>
+</body>
+</html>

@@ -3,6 +3,8 @@
 #
 # Run from Robbie's machine (the one with EKS kubectl access):
 #   ./docs/demo.sh              # preflight + interactive Beats 1..6 (pauses between beats)
+#   ./docs/demo.sh quick-prep   # BEFORE recording: preflight + clear evals/alerter lag + checklist
+#   ./docs/demo.sh quick        # 60s accelerated business demo (ingest/evals, noisy-neighbor, DLQ gap+replay, alert)
 #   ./docs/demo.sh preflight    # check tools, deps, cluster health, and print browser URLs
 #   ./docs/demo.sh 1            # jump straight to Beat 1 (or 2, 3, 4, 5, 6)
 #   ./docs/demo.sh grafana      # run in a separate tab: port-forward Grafana to localhost:3300
@@ -20,6 +22,7 @@
 #   EVALS_LAG_MAX=500  EVALS_WAIT_TIMEOUT=600   (Beat 2's evals-backlog gate)
 #   EVALS_GATE=ask      ask wait/clear/skip instead of clearing the backlog automatically
 #   BEAT2_FLOOD_DURATION=10s  BEAT2_PROBE_P95_MS=1000   (Beat 2 flood length and the probe's p95 limit)
+#   QUICK_MODE=auto|pause  QUICK_FLOOD_DURATION=5s  QUICK_HOLD_TRACES=4  QUICK_HOLD_GAP=8  (60s quick mode tuning)
 #   RESULTS_FILE=docs/eks-results.txt  (plain-text log of beat outputs; set empty to disable)
 set -euo pipefail
 
@@ -516,6 +519,103 @@ beat_6() {
   cue "Watch Slack (~10-40s) for the alert, click its deep link into ${WEB_URL}/traces?from=...&to=..., and check alert history in ${WEB_URL}/alerts."
 }
 
+quick_hold() {
+  local secs="$1"
+  local label="$2"
+  if [ "${QUICK_MODE:-auto}" = "pause" ]; then
+    pause "${label} — Press Enter to continue..."
+    return
+  fi
+  if [ "$secs" -le 0 ] 2>/dev/null; then
+    return
+  fi
+  local r
+  for ((r = secs; r > 0; r--)); do
+    printf '\r%s[NEXT IN %2ds]%s %s   ' "$CYAN" "$r" "$RESET" "$label"
+    sleep 1
+  done
+  printf '\r\033[K'
+}
+
+cmd_quick_prep() {
+  cmd_preflight
+  banner "Quick Demo Prep (Run Before Pressing Record)"
+  ensure_evals_quiet
+  ensure_alerter_caught_up
+
+  echo
+  cue "Pre-recording checklist (do these before hitting Record):"
+  printf '  1. Open %s/demo (auto signs in), then keep tabs ready: /traces, /integrity, /alerts + Slack.\n' "$WEB_URL"
+  printf '  2. In %s/alerts, enable a cost_usd rule (threshold 0, window 60s, cooldown 60s, channel slack) and wait ~30s once for reload.\n' "$WEB_URL"
+  printf '  3. Press Record and run: ./docs/demo.sh quick   (or QUICK_MODE=pause ./docs/demo.sh quick)\n'
+}
+
+cmd_quick() {
+  local t0=$SECONDS
+  discover_urls
+  ensure_ts_deps
+
+  banner "60s Business Demo: Step 1/4 — Live Ingest, Evals & Cache"
+  info "Sending 3 Python HTTP + 3 TypeScript gRPC traces in parallel (also primes the Slack cost alert)..."
+  local py_pid ts_pid py_rc=0 ts_rc=0
+  (cd sdk/python && TRACEWELL_HOST="$GATEWAY_URL" TRACEWELL_API_KEY=tw_dev_localkey \
+    uv run python ../../examples/chatbot.py --fake --count 3) &
+  py_pid=$!
+  (cd examples && TRACEWELL_HOST="$GATEWAY_URL" TRACEWELL_API_KEY=tw_dev_localkey \
+    npx tsx chatbot.ts --grpc --fake --count 3) &
+  ts_pid=$!
+  wait "$py_pid" || py_rc=$?
+  wait "$ts_pid" || ts_rc=$?
+  if [ "$py_rc" -ne 0 ] || [ "$ts_rc" -ne 0 ]; then
+    warn "Ingest exited non-zero (python=${py_rc}, ts=${ts_rc}); continuing demo."
+  fi
+
+  local from_ts to_ts
+  from_ts="$(date -u -v-1H +%Y-%m-%dT%H:%M:00Z)"
+  to_ts="$(date -u +%Y-%m-%dT%H:%M:00Z)"
+  printf '  Redis cache check -> Req 1: '
+  curl -sI -H 'Authorization: Bearer tw_dev_localkey' \
+    "${GATEWAY_URL}/v1/metrics?from=${from_ts}&to=${to_ts}&bucket=1m" | grep -i '^x-cache:' | tr -d '\r' || echo "n/a"
+  printf '  Redis cache check -> Req 2: '
+  curl -sI -H 'Authorization: Bearer tw_dev_localkey' \
+    "${GATEWAY_URL}/v1/metrics?from=${from_ts}&to=${to_ts}&bucket=1m" | grep -i '^x-cache:' | tr -d '\r' || echo "n/a"
+
+  cue "Show ${WEB_URL}/traces — 6 new traces with cost, latency, PII & toxicity scores."
+  quick_hold "${QUICK_HOLD_TRACES:-4}" "Show /traces before noisy-neighbor burst"
+
+  banner "60s Business Demo: Step 2/4 — Noisy-Neighbor Protection & Tenant Isolation"
+  info "5s burst: proj_demo floods 500 req/s (cap 200 -> 429s) while proj_dev probes 10 req/s (100% 202)..."
+  if ! k6 run --quiet --no-usage-report -e BASE_URL="$GATEWAY_URL" -e SCENARIO=noisy_neighbor \
+      -e FLOOD_DURATION="${QUICK_FLOOD_DURATION:-5s}" -e PROBE_P95_MS="${BEAT2_PROBE_P95_MS:-1000}" \
+      loadtest/k6.js; then
+    warn "k6 reported a failed threshold; continuing demo."
+  fi
+
+  local demo_trace_id cross_code
+  demo_trace_id="$(curl -s -H 'Authorization: Bearer tw_demo_otherkey' "${GATEWAY_URL}/v1/traces?limit=1" | jq -r '.traces[0].traceId // empty')"
+  if [ -n "$demo_trace_id" ]; then
+    cross_code="$(curl -s -o /dev/null -w '%{http_code}' -H 'Authorization: Bearer tw_dev_localkey' "${GATEWAY_URL}/v1/traces/${demo_trace_id}" || echo "000")"
+    info "Cross-tenant isolation check (proj_dev -> proj_demo trace ${demo_trace_id}): HTTP ${cross_code}"
+    cue "Browser proof URL (returns 404 as proj_dev): ${WEB_URL}/traces/${demo_trace_id}"
+  else
+    warn "Could not fetch a proj_demo trace ID from ${GATEWAY_URL}/v1/traces."
+  fi
+
+  banner "60s Business Demo: Step 3/4 — Provable Completeness & DLQ Replay"
+  info "Injecting 5-batch sequence with batch #3 routed to traces.dlq..."
+  "${K[@]}" exec deploy/writer -- /dlq-replay inject-demo-gap
+  cue "Refresh ${WEB_URL}/integrity — Open gaps: 1, DLQ: 1, red #3 badge."
+  quick_hold "${QUICK_HOLD_GAP:-8}" "Show red #3 gap on /integrity before DLQ replay"
+
+  info "Replaying traces.dlq..."
+  "${K[@]}" exec deploy/writer -- /dlq-replay replay
+  cue "Refresh ${WEB_URL}/integrity — Open gaps: 0, DLQ: 0, green contiguous."
+
+  banner "60s Business Demo: Step 4/4 — Real-Time Slack Cost Alert"
+  cue "Show Slack alert (triggered by Step 1's traces) and click its deep link into ${WEB_URL}/traces, or check ${WEB_URL}/alerts."
+  info "60s demo script finished in $((SECONDS - t0))s."
+}
+
 run_all() {
   cmd_preflight
   pause "Press Enter to start Beat 1..."
@@ -538,6 +638,8 @@ run_all() {
 
 case "${1:-all}" in
   all)       start_logging all; run_all ;;
+  quick-prep) start_logging quick-prep; cmd_quick_prep ;;
+  quick)     start_logging quick; cmd_quick ;;
   preflight) start_logging preflight; cmd_preflight ;;
   grafana)   cmd_grafana ;;
   watch)     cmd_watch ;;
@@ -554,10 +656,10 @@ case "${1:-all}" in
   5)         start_logging 5; beat_5 ;;
   6)         start_logging 6; beat_6 ;;
   -h|--help)
-    sed -n '2,16p' "$0"
+    sed -n '2,18p' "$0"
     ;;
   *)
-    echo "Usage: $0 [all|preflight|grafana|watch|evals-lag|clear-evals|alerter-lag|clear-alerter|bg3|bg3-log|1|2|3|4|5|6]" >&2
+    echo "Usage: $0 [all|quick-prep|quick|preflight|grafana|watch|evals-lag|clear-evals|alerter-lag|clear-alerter|bg3|bg3-log|1|2|3|4|5|6]" >&2
     exit 1
     ;;
 esac
