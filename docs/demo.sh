@@ -20,12 +20,14 @@
 #   EVALS_LAG_MAX=500  EVALS_WAIT_TIMEOUT=600   (Beat 2's evals-backlog gate)
 #   EVALS_GATE=ask      ask wait/clear/skip instead of clearing the backlog automatically
 #   BEAT2_FLOOD_DURATION=10s  BEAT2_PROBE_P95_MS=1000   (Beat 2 flood length and the probe's p95 limit)
+#   RESULTS_FILE=docs/eks-results.txt  (plain-text log of beat outputs; set empty to disable)
 set -euo pipefail
 
 SELF="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
 cd "$(dirname "$0")/.."
 
 NS="${NS:-tracewell}"
+RESULTS_FILE="${RESULTS_FILE-docs/eks-results.txt}"
 if [ -z "${KUBE_CONTEXT:-}" ]; then
   if kubectl config get-contexts -o name 2>/dev/null | grep -qx "tracewell-eks"; then
     KUBE_CONTEXT="tracewell-eks"
@@ -64,6 +66,23 @@ pause() {
   local prompt="${1:-Press Enter to continue...}"
   printf '\n%s%s%s ' "$BOLD" "$prompt" "$RESET"
   read -r _
+}
+
+start_logging() {
+  local cmd="${1:-all}"
+  if [ -z "$RESULTS_FILE" ]; then
+    return 0
+  fi
+  mkdir -p "$(dirname "$RESULTS_FILE")"
+  {
+    printf '\n============================================================\n'
+    printf 'Tracewell demo run: %s | cmd=%s | context=%s | ns=%s\n' \
+      "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$cmd" "${KUBE_CONTEXT:-default}" "$NS"
+    printf '============================================================\n'
+  } >> "$RESULTS_FILE"
+  local esc=$'\033'
+  exec > >(tee >(sed "s/${esc}\[[0-9;]*m//g" >> "$RESULTS_FILE")) 2>&1
+  info "Saving plain-text output to ${RESULTS_FILE}"
 }
 
 # Like pause, but typing s (then Enter) skips the beat. Returns 1 when skipped.
@@ -412,6 +431,9 @@ beat_3() {
   "${K[@]}" exec tracewell-dual-role-0 -- \
     /opt/kafka/bin/kafka-get-offsets.sh --bootstrap-server localhost:9092 --topic traces.raw
 
+  info "HPA status AFTER fanout_load:"
+  "${K[@]}" get hpa
+
   echo
   cue "In Pane 2 (./docs/demo.sh watch): show ingest and evals HPA scaling up."
   cue "In Grafana: show consumer-group lag rise under load and drain back to 0."
@@ -515,8 +537,8 @@ run_all() {
 }
 
 case "${1:-all}" in
-  all)       run_all ;;
-  preflight) cmd_preflight ;;
+  all)       start_logging all; run_all ;;
+  preflight) start_logging preflight; cmd_preflight ;;
   grafana)   cmd_grafana ;;
   watch)     cmd_watch ;;
   evals-lag) info "Evals lag on traces.raw: $(evals_lag)" ;;
@@ -525,12 +547,12 @@ case "${1:-all}" in
   clear-alerter) cmd_clear_alerter ;;
   bg3)     cmd_bg3 ;;
   bg3-log)   cmd_bg3_log ;;
-  1)         beat_1 ;;
-  2)         beat_2 ;;
-  3)         beat_3 ;;
-  4)         beat_4 ;;
-  5)         beat_5 ;;
-  6)         beat_6 ;;
+  1)         start_logging 1; beat_1 ;;
+  2)         start_logging 2; beat_2 ;;
+  3)         start_logging 3; beat_3 ;;
+  4)         start_logging 4; beat_4 ;;
+  5)         start_logging 5; beat_5 ;;
+  6)         start_logging 6; beat_6 ;;
   -h|--help)
     sed -n '2,16p' "$0"
     ;;
