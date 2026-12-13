@@ -410,6 +410,47 @@ GHCR packages start out private. After the first run, the repo owner has to set 
 Public (GitHub > Packages > the package > Package settings > Change visibility), or the nodes can't pull them
 and pods sit in `ImagePullBackOff`.
 
+## Public VM (demo v2)
+
+A single VM runs the compose stack for the investor demo (`deploy/vm/`). Caddy is the only thing with
+published ports (80 and 443) and gets real HTTPS certificates:
+
+| Address | Goes to |
+|---|---|
+| `app.<domain>` | dashboard (visitors are signed in as a guest of Fernpay's org) |
+| `api.<domain>` | Envoy gateway: ingest (HTTP and gRPC) and the read API |
+| `grafana.<domain>` | Grafana, public read-only (admin login to edit) |
+| `fernpay.<domain>` | the Fernpay demo app, password-protected; answers `502` while it's stopped |
+
+`<domain>` defaults to `<ip-with-dashes>.sslip.io`, a free name that resolves to the IP.
+
+```
+deploy/vm/aws.sh create                     # a t3.large in us-west-2; costs about $2 a day while running
+deploy/vm/up.sh ubuntu@<ip>                 # install Docker, copy this working tree, build, start, check
+deploy/vm/fernpay.sh ubuntu@<ip> start      # only around a recording
+deploy/vm/fernpay.sh ubuntu@<ip> seed 30    # fill the dashboard (about 2 cents of Claude)
+deploy/vm/fernpay.sh ubuntu@<ip> stop
+deploy/vm/aws.sh stop                       # keeps the disk and address; destroy removes everything
+```
+
+- **Images are built on the VM** from the copy of your working tree (15-20 minutes the first time), so the
+  demo runs exactly what's on your machine and doesn't depend on GHCR. Re-run `up.sh` to deploy changes.
+- **Seed credentials are disabled.** The repo's `dev@tracewell.local` login and `tw_dev_localkey`,
+  `tw_demo_otherkey` and load-test keys are public, so `tenant.sql` revokes them on the VM, and `up.sh` checks
+  that they're rejected.
+- **Grafana is public and read-only:** anyone can view the "Tracewell overview" dashboard without signing in
+  (role `Viewer`), and the dashboard's "Platform health" link opens it. Its top row shows traces per second,
+  ingest acknowledgement p95 (the wait for Kafka, the main part of ingest latency), consumer lag, dead
+  letters and evals per second. A viewer can run read queries against Prometheus, which holds platform
+  metrics only (including per-project rate-limit counts), no prompts or customer data.
+- **Secrets:** the Claude key is read from `~/.tracewell.env`; the other passwords are generated once into
+  `~/.tracewell-vm.env` on your machine (keep it: it has the demo logins). Neither is in the repo. The server's
+  copy is `~/tracewell/.env`, mode 600.
+- **Data:** ClickHouse drops rows after 90 days (`ttl.sql`), so the disk can't fill up.
+- **Logs:** `ssh ubuntu@<ip>`, then `cd tracewell && docker compose -p tracewell ... logs <service>`.
+- **Known limit:** the guest can't change anything in the dashboard, but a visitor who copies the session
+  cookie can call the API directly (see `docs/services/web.md`).
+
 ## Health endpoints
 
 Every app serves `/healthz` (is the process alive?), `/readyz` (are its dependencies reachable?) and

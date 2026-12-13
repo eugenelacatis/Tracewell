@@ -10,6 +10,7 @@ import (
 	"errors"
 	"math"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2"
@@ -69,6 +70,22 @@ type MetricsParams struct {
 type EvalsSummaryParams struct {
 	ProjectID string
 	From, To  time.Time
+}
+
+// EvalFailuresParams filters GET /v1/evals/failures.
+type EvalFailuresParams struct {
+	ProjectID string
+	From, To  time.Time
+	Evaluator string // "" for every evaluator
+	Limit     int
+}
+
+// TagBreakdownParams filters GET /v1/metrics/breakdown.
+type TagBreakdownParams struct {
+	ProjectID string
+	From, To  time.Time
+	TagPrefix string // only tags that start with this, such as "customer:"
+	Limit     int
 }
 
 type ClickHouse struct{ Conn driver.Conn }
@@ -507,6 +524,148 @@ func (c *ClickHouse) GetEvalsSummary(ctx context.Context, p EvalsSummaryParams) 
 		}
 		e.AvgScore = cleanFloat(e.AvgScore)
 		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+// GetEvalFailures returns the newest failed evals (score < 0.5, the cutoff GetEvalsSummary uses), each
+// with its span's name and its trace's name, session and user. One table per query, so it runs the
+// same on the 2x2 Distributed cluster as on a single node.
+func (c *ClickHouse) GetEvalFailures(ctx context.Context, p EvalFailuresParams) ([]model.EvalFailure, error) {
+	defer observeCH("/v1/evals/failures", time.Now())
+
+	q := `SELECT trace_id, span_id, evaluator, score, label, reasoning, created_at
+		FROM tracewell.evals FINAL
+		WHERE project_id = ? AND score < 0.5`
+	args := []any{p.ProjectID}
+	if !p.From.IsZero() {
+		q += ` AND created_at >= fromUnixTimestamp64Micro(?)`
+		args = append(args, p.From.UnixMicro())
+	}
+	if !p.To.IsZero() {
+		q += ` AND created_at < fromUnixTimestamp64Micro(?)`
+		args = append(args, p.To.UnixMicro())
+	}
+	if p.Evaluator != "" {
+		q += ` AND evaluator = ?`
+		args = append(args, p.Evaluator)
+	}
+	q += ` ORDER BY created_at DESC, trace_id ASC, span_id ASC, evaluator ASC LIMIT ?`
+	args = append(args, p.Limit)
+
+	rows, err := c.Conn.Query(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []model.EvalFailure{}
+	traceIDs := []string{}
+	seen := map[string]bool{}
+	for rows.Next() {
+		var f model.EvalFailure
+		var created time.Time
+		if err := rows.Scan(&f.TraceID, &f.SpanID, &f.Evaluator, &f.Score, &f.Label, &f.Reasoning, &created); err != nil {
+			return nil, err
+		}
+		f.Score = cleanFloat(f.Score)
+		f.CreatedAt = model.Time(created)
+		out = append(out, f)
+		if !seen[f.TraceID] {
+			seen[f.TraceID] = true
+			traceIDs = append(traceIDs, f.TraceID)
+		}
+	}
+	if err := rows.Err(); err != nil || len(out) == 0 {
+		return out, err
+	}
+
+	spanNames := map[[2]string]string{}
+	sRows, err := c.Conn.Query(ctx, `SELECT trace_id, span_id, name FROM tracewell.spans FINAL
+		WHERE project_id = ? AND trace_id IN ?`, p.ProjectID, traceIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer sRows.Close()
+	for sRows.Next() {
+		var traceID, spanID, name string
+		if err := sRows.Scan(&traceID, &spanID, &name); err != nil {
+			return nil, err
+		}
+		spanNames[[2]string{traceID, spanID}] = name
+	}
+	if err := sRows.Err(); err != nil {
+		return nil, err
+	}
+
+	type traceInfo struct{ name, session, user string }
+	infos := map[string]traceInfo{}
+	tRows, err := c.Conn.Query(ctx, `SELECT trace_id, name, session_id, user_id FROM tracewell.traces FINAL
+		WHERE project_id = ? AND trace_id IN ?`, p.ProjectID, traceIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer tRows.Close()
+	for tRows.Next() {
+		var id string
+		var ti traceInfo
+		if err := tRows.Scan(&id, &ti.name, &ti.session, &ti.user); err != nil {
+			return nil, err
+		}
+		infos[id] = ti
+	}
+	if err := tRows.Err(); err != nil {
+		return nil, err
+	}
+
+	for i := range out {
+		out[i].SpanName = spanNames[[2]string{out[i].TraceID, out[i].SpanID}]
+		ti := infos[out[i].TraceID]
+		out[i].TraceName, out[i].SessionID, out[i].UserID = ti.name, ti.session, ti.user
+	}
+	return out, nil
+}
+
+// GetTagBreakdown groups traces by each tag that starts with TagPrefix (for example one row per
+// "customer:<slug>"), with trace count, error count, spend and p95 latency, highest spend first.
+// A trace with two matching tags counts in both rows.
+func (c *ClickHouse) GetTagBreakdown(ctx context.Context, p TagBreakdownParams) ([]model.TagBreakdown, error) {
+	defer observeCH("/v1/metrics/breakdown", time.Now())
+
+	q := `SELECT tag,
+			count() AS trace_count,
+			countIf(status = 'ERROR') AS error_count,
+			sum(cost_usd) AS cost,
+			quantile(0.95)(duration_ms) AS p95
+		FROM tracewell.traces FINAL
+		ARRAY JOIN tags AS tag
+		WHERE project_id = ? AND startsWith(tag, ?)`
+	args := []any{p.ProjectID, p.TagPrefix}
+	if !p.From.IsZero() {
+		q += ` AND start_time >= fromUnixTimestamp64Micro(?)`
+		args = append(args, p.From.UnixMicro())
+	}
+	if !p.To.IsZero() {
+		q += ` AND start_time < fromUnixTimestamp64Micro(?)`
+		args = append(args, p.To.UnixMicro())
+	}
+	q += ` GROUP BY tag ORDER BY cost DESC, tag ASC LIMIT ?`
+	args = append(args, p.Limit)
+
+	rows, err := c.Conn.Query(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []model.TagBreakdown{}
+	for rows.Next() {
+		var b model.TagBreakdown
+		if err := rows.Scan(&b.Tag, &b.TraceCount, &b.ErrorCount, &b.CostUsd, &b.P95LatencyMs); err != nil {
+			return nil, err
+		}
+		b.Value = strings.TrimPrefix(b.Tag, p.TagPrefix)
+		b.CostUsd = cleanFloat(b.CostUsd)
+		b.P95LatencyMs = cleanFloat(b.P95LatencyMs)
+		out = append(out, b)
 	}
 	return out, rows.Err()
 }

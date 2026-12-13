@@ -133,6 +133,10 @@ type fakeStore struct {
 	traces        []model.Trace // newest first
 	sessions      []model.Session
 	evals         []model.EvaluatorSummary
+	failures      []model.EvalFailure
+	breakdown     []model.TagBreakdown
+	lastFailures  store.EvalFailuresParams
+	lastBreakdown store.TagBreakdownParams
 	integrity     model.IntegrityResponse
 	integrityHits int
 	lastList      store.ListParams
@@ -219,6 +223,22 @@ func (f *fakeStore) GetEvalsSummary(_ context.Context, _ store.EvalsSummaryParam
 	return f.evals, nil
 }
 
+func (f *fakeStore) GetEvalFailures(_ context.Context, p store.EvalFailuresParams) ([]model.EvalFailure, error) {
+	f.lastFailures = p
+	if f.failures == nil {
+		return []model.EvalFailure{}, nil
+	}
+	return f.failures, nil
+}
+
+func (f *fakeStore) GetTagBreakdown(_ context.Context, p store.TagBreakdownParams) ([]model.TagBreakdown, error) {
+	f.lastBreakdown = p
+	if f.breakdown == nil {
+		return []model.TagBreakdown{}, nil
+	}
+	return f.breakdown, nil
+}
+
 func (f *fakeStore) GetIntegrity(_ context.Context, _ string) (model.IntegrityResponse, error) {
 	f.integrityHits++
 	return f.integrity, nil
@@ -234,7 +254,11 @@ type fakeMeta struct {
 		keyHash   string
 		item      model.APIKey
 	}
-	rules  map[int64]struct{ projectID string; deleted bool; rule model.AlertRule }
+	rules map[int64]struct {
+		projectID string
+		deleted   bool
+		rule      model.AlertRule
+	}
 	events []model.AlertEvent
 	nextID int64
 }
@@ -270,7 +294,11 @@ func newFakeMeta(t *testing.T, fk *fakeKeys) *fakeMeta {
 			keyHash   string
 			item      model.APIKey
 		}{},
-		rules:  map[int64]struct{ projectID string; deleted bool; rule model.AlertRule }{},
+		rules: map[int64]struct {
+			projectID string
+			deleted   bool
+			rule      model.AlertRule
+		}{},
 		nextID: 1,
 	}
 }
@@ -389,7 +417,11 @@ func (m *fakeMeta) CreateAlertRule(_ context.Context, projectID string, in model
 	in.ID = strconv.FormatInt(id, 10)
 	in.CreatedAt = now
 	in.UpdatedAt = now
-	m.rules[id] = struct{ projectID string; deleted bool; rule model.AlertRule }{projectID: projectID, rule: in}
+	m.rules[id] = struct {
+		projectID string
+		deleted   bool
+		rule      model.AlertRule
+	}{projectID: projectID, rule: in}
 	return in, nil
 }
 
@@ -913,5 +945,45 @@ func TestIntegrityEndpointUncachedAndPromFailOpen(t *testing.T) {
 	}
 	if body2["consumerLag"].(map[string]any)["evals"].(float64) != 5 {
 		t.Fatalf("consumerLag = %v, want evals=5", body2["consumerLag"])
+	}
+}
+
+func TestEvalFailuresAndTagBreakdown(t *testing.T) {
+	rig := newRig(t, &fakeStore{
+		failures:  []model.EvalFailure{{TraceID: "t1", SpanID: "s1", Evaluator: "pii", Label: "phone,credit_card"}},
+		breakdown: []model.TagBreakdown{{Tag: "customer:lumen-labs", Value: "lumen-labs", TraceCount: 3}},
+	})
+
+	rec, body := do(t, rig.handler, "good", "/v1/evals/failures?evaluator=pii&limit=500")
+	if rec.Code != http.StatusOK || len(body["failures"].([]any)) != 1 {
+		t.Fatalf("failures: %d %v", rec.Code, body)
+	}
+	if p := rig.store.lastFailures; p.Evaluator != "pii" || p.Limit != 100 || p.ProjectID == "" {
+		t.Fatalf("failures params: %+v (limit should clamp to 100)", p)
+	}
+	if rec, _ := do(t, rig.handler, "good", "/v1/evals/failures"); rec.Code != http.StatusOK || rig.store.lastFailures.Limit != 10 {
+		t.Fatalf("failures default limit: %d %+v", rec.Code, rig.store.lastFailures)
+	}
+	for _, bad := range []string{"evaluator=PII", "evaluator=a%27b", "limit=ten", "from=yesterday"} {
+		if rec, _ := do(t, rig.handler, "good", "/v1/evals/failures?"+bad); rec.Code != http.StatusBadRequest {
+			t.Fatalf("failures %s: want 400, got %d", bad, rec.Code)
+		}
+	}
+
+	rec, body = do(t, rig.handler, "good", "/v1/metrics/breakdown?tag_prefix=customer:")
+	if rec.Code != http.StatusOK || body["tagPrefix"] != "customer:" || len(body["groups"].([]any)) != 1 {
+		t.Fatalf("breakdown: %d %v", rec.Code, body)
+	}
+	if p := rig.store.lastBreakdown; p.TagPrefix != "customer:" || p.Limit != 20 {
+		t.Fatalf("breakdown params: %+v", p)
+	}
+	for _, bad := range []string{"", "tag_prefix=", "tag_prefix=a'b", "tag_prefix=customer:&limit=x"} {
+		if rec, _ := do(t, rig.handler, "good", "/v1/metrics/breakdown?"+bad); rec.Code != http.StatusBadRequest {
+			t.Fatalf("breakdown %q: want 400, got %d", bad, rec.Code)
+		}
+	}
+
+	if rec, _ := do(t, rig.handler, "", "/v1/evals/failures"); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("failures without auth: want 401, got %d", rec.Code)
 	}
 }

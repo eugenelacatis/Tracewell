@@ -4,6 +4,7 @@ import { unstable_rethrow } from "next/navigation";
 import { AlertsManager } from "@/components/alerts-manager";
 import { AppShell } from "@/components/shell";
 import { ErrorState } from "@/components/states";
+import { isDemoGuest } from "@/lib/demo";
 import { formatTime } from "@/lib/format";
 import { listAlertEvents, listAlertRules, requireAuth } from "@/lib/query";
 import type { AlertEventList, AlertRuleList } from "@/lib/types";
@@ -29,6 +30,9 @@ export default async function AlertsPage({
   let rulesData: AlertRuleList | null = null;
   let eventsData: AlertEventList | null = null;
   let loadError: unknown = null;
+  // Public demo visitors all share one login, so rules are read-only for them, and each rule's
+  // target (a Slack or webhook URL, which anyone could post to) never reaches their browser.
+  const readOnly = isDemoGuest(auth.me.user.email);
 
   try {
     const [r, e] = await Promise.all([
@@ -58,7 +62,12 @@ export default async function AlertsPage({
         <ErrorState error={loadError} />
       ) : (
         <div className="stack-lg">
-          <AlertsManager rules={rulesData?.alertRules ?? []} />
+          <AlertsManager
+            rules={(rulesData?.alertRules ?? []).map((rule) =>
+              readOnly ? { ...rule, target: "" } : rule,
+            )}
+            readOnly={readOnly}
+          />
 
           <section className="stack-md">
             <div className="section-bar">

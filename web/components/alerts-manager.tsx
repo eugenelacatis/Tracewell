@@ -153,8 +153,14 @@ function RuleForm({
   );
 }
 
-export function AlertsManager({ rules }: { rules: AlertRule[] }): ReactNode {
-  const [showCreate, setShowCreate] = useState(rules.length === 0);
+export function AlertsManager({
+  rules,
+  readOnly = false,
+}: {
+  rules: AlertRule[];
+  readOnly?: boolean;
+}): ReactNode {
+  const [showCreate, setShowCreate] = useState(!readOnly && rules.length === 0);
   const [editingId, setEditingId] = useState<string | null>(null);
 
   return (
@@ -162,9 +168,13 @@ export function AlertsManager({ rules }: { rules: AlertRule[] }): ReactNode {
       <div className="section-bar">
         <div>
           <h2>Alert rules</h2>
-          <p className="muted">Evaluated every 10s by alerter; changes sync within 30s</p>
+          <p className="muted">
+            {readOnly
+              ? "Evaluated every 10s by alerter. Read-only in the public demo."
+              : "Evaluated every 10s by alerter; changes sync within 30s"}
+          </p>
         </div>
-        {!showCreate && (
+        {!readOnly && !showCreate && (
           <button
             type="button"
             className="btn btn-primary"
@@ -197,14 +207,14 @@ export function AlertsManager({ rules }: { rules: AlertRule[] }): ReactNode {
                 <th className="num">Cooldown</th>
                 <th>Channel</th>
                 <th>State</th>
-                <th className="num">Actions</th>
+                {!readOnly && <th className="num">Actions</th>}
               </tr>
             </thead>
             <tbody>
               {rules.map((r) =>
                 editingId === r.id ? (
                   <tr key={r.id}>
-                    <td colSpan={7} className="inline-editor">
+                    <td colSpan={readOnly ? 6 : 7} className="inline-editor">
                       <RuleForm existing={r} onCancel={() => setEditingId(null)} />
                     </td>
                   </tr>
@@ -226,34 +236,36 @@ export function AlertsManager({ rules }: { rules: AlertRule[] }): ReactNode {
                         {r.enabled ? "Enabled" : "Paused"}
                       </span>
                     </td>
-                    <td className="num">
-                      <div className="inline-btns">
-                        <form action={toggleAlertRuleAction}>
-                          <input type="hidden" name="id" value={r.id} />
-                          <input
-                            type="hidden"
-                            name="enabled"
-                            value={String(!r.enabled)}
-                          />
-                          <button type="submit" className="btn btn-sm">
-                            {r.enabled ? "Disable" : "Enable"}
+                    {!readOnly && (
+                      <td className="num">
+                        <div className="inline-btns">
+                          <form action={toggleAlertRuleAction}>
+                            <input type="hidden" name="id" value={r.id} />
+                            <input
+                              type="hidden"
+                              name="enabled"
+                              value={String(!r.enabled)}
+                            />
+                            <button type="submit" className="btn btn-sm">
+                              {r.enabled ? "Disable" : "Enable"}
+                            </button>
+                          </form>
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            onClick={() => setEditingId(r.id)}
+                          >
+                            Edit
                           </button>
-                        </form>
-                        <button
-                          type="button"
-                          className="btn btn-sm"
-                          onClick={() => setEditingId(r.id)}
-                        >
-                          Edit
-                        </button>
-                        <form action={deleteAlertRuleAction}>
-                          <input type="hidden" name="id" value={r.id} />
-                          <button type="submit" className="btn btn-sm btn-danger">
-                            Delete
-                          </button>
-                        </form>
-                      </div>
-                    </td>
+                          <form action={deleteAlertRuleAction}>
+                            <input type="hidden" name="id" value={r.id} />
+                            <button type="submit" className="btn btn-sm btn-danger">
+                              Delete
+                            </button>
+                          </form>
+                        </div>
+                      </td>
+                    )}
                   </tr>
                 ),
               )}

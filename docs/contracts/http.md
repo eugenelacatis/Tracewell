@@ -276,6 +276,24 @@ Latency is trace `duration_ms`. `models` lists every model seen in the range, fo
 `GET /v1/evals/summary`: params `from`, `to`. Returns
 `{"evaluators": [{"evaluator", "count", "avgScore", "failCount"}]}`. `failCount` counts scores under 0.5.
 
+`GET /v1/evals/failures`: params `from`, `to` (on the eval's `createdAt`), `evaluator` (lowercase letters,
+digits, `_`), `limit` (1..100, default 10). Returns the newest failed evals (score under 0.5) first:
+
+```json
+{"failures": [{"traceId": "...", "spanId": "...", "spanName": "anthropic.messages",
+  "evaluator": "pii", "score": 0, "label": "phone,credit_card", "reasoning": "found 1 phone, 1 credit_card",
+  "createdAt": "...", "traceName": "fern chat turn", "sessionId": "fern-...", "userId": "emp_dev"}]}
+```
+
+`GET /v1/metrics/breakdown`: params `tag_prefix` (required: 1 to 64 letters, digits or `_ . : / -`),
+`from`, `to` (on the trace's `startTime`), `limit` (1..100, default 20). Groups traces by each tag that
+starts with the prefix, highest spend first. A trace with two matching tags counts in both groups.
+
+```json
+{"tagPrefix": "customer:", "groups": [{"tag": "customer:lumen-labs", "value": "lumen-labs",
+  "traceCount": 42, "errorCount": 1, "costUsd": 0.0183, "p95LatencyMs": 6870.2}]}
+```
+
 ### Alert rules (project-scoped)
 
 Rules live in Postgres `alert_rules`. The alerter reloads them every 30s, so an edit takes effect

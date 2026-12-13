@@ -10,7 +10,7 @@ import {
   SESSION_COOKIE,
   SESSION_MAX_AGE_SECONDS,
 } from "@/lib/cookies";
-import { isDemoMode } from "@/lib/demo";
+import { isDemoGuest, isDemoMode } from "@/lib/demo";
 import {
   createAlertRule,
   createAPIKey,
@@ -38,6 +38,14 @@ export interface APIKeyActionState {
 
 // Visitors share one demo account, so actions that hand out credentials or change the org are off.
 const DEMO_LOCKED = "Creating projects and API keys is turned off in the public demo.";
+const DEMO_RULES_LOCKED = "Alert rules are read-only in the public demo.";
+
+/** Whether the caller is the shared demo account. Signs in first (or redirects) in demo mode. */
+async function isGuestSession(): Promise<boolean> {
+  if (!isDemoMode()) return false;
+  const auth = await requireAuth();
+  return isDemoGuest(auth.me.user.email);
+}
 
 function errorMessage(err: unknown): string {
   if (err instanceof QueryError) return err.message;
@@ -81,8 +89,8 @@ export async function loginAction(
 }
 
 export async function logoutAction(): Promise<void> {
-  // The demo has no sign-in form to return to; /demo would sign the visitor straight back in.
-  if (isDemoMode()) redirect("/");
+  // The demo guest has no sign-in form to return to; /demo would sign the visitor straight back in.
+  if (await isGuestSession()) redirect("/");
   const store = await cookies();
   const token = store.get(SESSION_COOKIE)?.value;
   if (token) {
@@ -114,7 +122,7 @@ export async function createProjectAction(
   _prev: ActionState,
   formData: FormData,
 ): Promise<ActionState> {
-  if (isDemoMode()) return { error: DEMO_LOCKED };
+  if (await isGuestSession()) return { error: DEMO_LOCKED };
   const orgId = String(formData.get("orgId") ?? "").trim();
   const name = String(formData.get("name") ?? "").trim();
   if (!orgId || !name) {
@@ -138,6 +146,7 @@ export async function saveAlertRuleAction(
   _prev: ActionState,
   formData: FormData,
 ): Promise<ActionState> {
+  if (await isGuestSession()) return { error: DEMO_RULES_LOCKED };
   const id = String(formData.get("id") ?? "").trim();
   const name = String(formData.get("name") ?? "").trim();
   const metric = String(formData.get("metric") ?? "error_rate") as AlertMetric;
@@ -192,6 +201,7 @@ export async function saveAlertRuleAction(
 }
 
 export async function toggleAlertRuleAction(formData: FormData): Promise<void> {
+  if (await isGuestSession()) return;
   const id = String(formData.get("id") ?? "").trim();
   const enabled = String(formData.get("enabled") ?? "") === "true";
   if (!id) return;
@@ -205,6 +215,7 @@ export async function toggleAlertRuleAction(formData: FormData): Promise<void> {
 }
 
 export async function deleteAlertRuleAction(formData: FormData): Promise<void> {
+  if (await isGuestSession()) return;
   const id = String(formData.get("id") ?? "").trim();
   if (!id) return;
   try {
@@ -220,7 +231,7 @@ export async function createAPIKeyAction(
   _prev: APIKeyActionState,
   formData: FormData,
 ): Promise<APIKeyActionState> {
-  if (isDemoMode()) return { error: DEMO_LOCKED };
+  if (await isGuestSession()) return { error: DEMO_LOCKED };
   const ctx = await requireAuth();
   if (!ctx.activeProject) {
     return { error: "Select or create a project first." };
@@ -240,7 +251,7 @@ export async function createAPIKeyAction(
 }
 
 export async function revokeAPIKeyAction(formData: FormData): Promise<void> {
-  if (isDemoMode()) return;
+  if (await isGuestSession()) return;
   const ctx = await requireAuth();
   const id = String(formData.get("id") ?? "").trim();
   if (!ctx.activeProject || !id) return;

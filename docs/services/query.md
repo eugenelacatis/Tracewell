@@ -19,6 +19,8 @@ Track D. Read, authentication, and multi-tenant management API for the dashboard
 | `GET /v1/sessions/{sessionId}` | project-scoped | yes | Session rollup plus up to 500 traces ordered oldest first (`404` if empty). |
 | `GET /v1/metrics` | project-scoped | yes | `from`, `to` (default last 1h), `bucket` (`1m`, `5m`, `1h`), optional `model` filter (`GLOBAL IN` on `spans`), zero-filled up to 500 buckets. |
 | `GET /v1/evals/summary` | project-scoped | yes | Per-evaluator `count`, `avgScore`, and `failCount` (`score < 0.5`). |
+| `GET /v1/evals/failures` | project-scoped | yes | Newest failed evals (`score < 0.5`), each with its span name and its trace's name, session and user. Optional `from`, `to`, `evaluator`; `limit` 1..100, default 10. Three single-table queries, no joins, so it runs the same on the 2x2 cluster. Feeds the dashboard's "Needs attention" panel. |
+| `GET /v1/metrics/breakdown` | project-scoped | yes | Traces grouped by each tag that starts with the required `tag_prefix` (for example `customer:`): `traceCount`, `errorCount`, `costUsd`, `p95LatencyMs`, highest spend first. Optional `from`, `to`; `limit` 1..100, default 20. Feeds "Spend by customer". |
 | `GET /v1/alert-rules` | project-scoped | no | Active and paused rules (`deleted_at IS NULL`). |
 | `POST /v1/alert-rules` | project-scoped | no | Validates metric, threshold, window (10..3600s), cooldown (`>= window`), and `https://` target. |
 | `GET /v1/alert-rules/{id}` | project-scoped | no | Single rule (`404` if soft-deleted or in another project). |

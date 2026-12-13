@@ -26,7 +26,7 @@ jobs:
       - id: find
         run: |
           go=$(for d in services/*/; do [ -f "${d}go.mod" ] && echo "${d%/}"; done | jq -R . | jq -sc .)
-          python=$(for d in workers/evals sdk/python; do [ -f "$d/pyproject.toml" ] && echo "$d"; done | jq -R . | jq -sc .)
+          python=$(for d in workers/evals sdk/python examples/fernpay; do [ -f "$d/pyproject.toml" ] && echo "$d"; done | jq -R . | jq -sc .)
           web=$([ -f web/package.json ] && echo true || echo false)
           {
             echo "go=$go"

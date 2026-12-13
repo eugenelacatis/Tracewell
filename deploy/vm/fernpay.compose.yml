@@ -1,0 +1,22 @@
+# Fernpay, the demo's "paying customer", as its own compose project: started to seed and record, then
+# stopped. It sends traces to Tracewell's public api. address with its own key, like any outside app.
+#   docker compose -p fernpay -f deploy/vm/fernpay.compose.yml --env-file .env up -d --build
+
+services:
+  fernpay:
+    build: { context: ../.., dockerfile: examples/fernpay/Dockerfile }
+    environment:
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:?}
+      TRACEWELL_HOST: ${SCHEME:?}://api.${DOMAIN:?}
+      TRACEWELL_API_KEY: ${FERNPAY_API_KEY:?}
+      TRACEWELL_DASHBOARD_URL: ${SCHEME:?}://app.${DOMAIN:?}
+      FERNPAY_MODEL: ${FERNPAY_MODEL:-claude-haiku-5-5}
+    # api.<domain> resolves to this machine's own Caddy, so the VM doesn't need to reach itself from outside.
+    extra_hosts:
+      - "api.${DOMAIN}:host-gateway"
+    networks: [edge]
+
+networks:
+  edge:
+    name: tracewell-edge
+    external: true

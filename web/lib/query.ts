@@ -15,6 +15,7 @@ import type {
   AlertRuleList,
   APIKeyList,
   CreatedAPIKey,
+  EvalFailuresResponse,
   EvalsSummaryResponse,
   IntegrityResponse,
   LoginResponse,
@@ -23,6 +24,7 @@ import type {
   ProjectSummary,
   SessionDetail,
   SessionList,
+  TagBreakdownResponse,
   TraceDetail,
   TraceList,
 } from "./types";
@@ -237,6 +239,32 @@ export function getEvalsSummary(params: {
   if (params.to) q.set("to", params.to);
   const qs = q.toString();
   return projectRequest<EvalsSummaryResponse>(`/v1/evals/summary${qs ? `?${qs}` : ""}`);
+}
+
+/** The newest failed evals (score < 0.5) in the window, newest first. */
+export function getEvalFailures(params: {
+  from?: string;
+  to?: string;
+  limit?: number;
+}): Promise<EvalFailuresResponse> {
+  const q = new URLSearchParams();
+  if (params.from) q.set("from", params.from);
+  if (params.to) q.set("to", params.to);
+  if (params.limit) q.set("limit", String(params.limit));
+  const qs = q.toString();
+  return projectRequest<EvalFailuresResponse>(`/v1/evals/failures${qs ? `?${qs}` : ""}`);
+}
+
+/** Traces grouped by each tag that starts with tagPrefix, highest spend first. */
+export function getTagBreakdown(params: {
+  tagPrefix: string;
+  from?: string;
+  to?: string;
+}): Promise<TagBreakdownResponse> {
+  const q = new URLSearchParams({ tag_prefix: params.tagPrefix });
+  if (params.from) q.set("from", params.from);
+  if (params.to) q.set("to", params.to);
+  return projectRequest<TagBreakdownResponse>(`/v1/metrics/breakdown?${q.toString()}`);
 }
 
 export function getIntegrity(): Promise<IntegrityResponse> {
