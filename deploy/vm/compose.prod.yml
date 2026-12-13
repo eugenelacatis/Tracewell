@@ -1,0 +1,87 @@
+# Override for a public VM: docker compose -f docker-compose.yml -f deploy/vm/compose.prod.yml ...
+# Only Caddy publishes ports (80 and 443). Everything else is reachable only inside Docker.
+# Values come from the .env file that deploy/vm/up.sh writes on the server.
+
+services:
+  kafka:
+    ports: !reset []
+    restart: unless-stopped
+  clickhouse:
+    ports: !reset []
+    restart: unless-stopped
+  postgres:
+    ports: !reset []
+    restart: unless-stopped
+  redis:
+    ports: !reset []
+    restart: unless-stopped
+  ingest:
+    ports: !reset []
+    restart: unless-stopped
+  writer:
+    ports: !reset []
+    restart: unless-stopped
+  query:
+    ports: !reset []
+    restart: unless-stopped
+  evals:
+    ports: !reset []
+    restart: unless-stopped
+  kafka-exporter:
+    restart: unless-stopped
+
+  alerter:
+    ports: !reset []
+    restart: unless-stopped
+    environment:
+      # Slack alerts link back to this dashboard.
+      ALERTER_WEB_URL: ${SCHEME:?}://app.${DOMAIN:?}
+
+  web:
+    ports: !reset []
+    restart: unless-stopped
+    environment:
+      # Visitors are signed in as a read-only-in-the-dashboard guest of Fernpay's org, not the seed user.
+      WEB_DEMO_EMAIL: guest@fernpay.example
+      WEB_DEMO_PASSWORD: ${FERNPAY_GUEST_PASSWORD:?}
+      WEB_DEMO_VIDEO_URL: ${DEMO_VIDEO_URL:-}
+      WEB_COOKIE_SECURE: ${COOKIE_SECURE:?}
+
+  gateway:
+    ports: !reset []
+    restart: unless-stopped
+
+  prometheus:
+    ports: !reset []
+    restart: unless-stopped
+
+  grafana:
+    ports: !reset []
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?}
+      GF_SERVER_ROOT_URL: ${SCHEME:?}://grafana.${DOMAIN:?}
+
+  caddy:
+    profiles: [apps]
+    image: caddy:2.8
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: ${DOMAIN:?}
+      SCHEME: ${SCHEME:?}
+      FERNPAY_BASIC_USER: ${FERNPAY_BASIC_USER:?}
+      FERNPAY_BASIC_HASH: ${FERNPAY_BASIC_HASH:?}
+    volumes:
+      - ./deploy/vm/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data  # certificates, so a restart doesn't request new ones
+    networks: [default, edge]
+
+volumes:
+  caddy-data:
+
+networks:
+  edge:
+    name: tracewell-edge  # Fernpay's separate compose project joins this so Caddy can reach it
