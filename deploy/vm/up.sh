@@ -76,7 +76,7 @@ cat <<MSG
 Live:
   Dashboard  https://app.$DOMAIN        (visitors sign in automatically as a guest)
   Admin      https://app.$DOMAIN/login  admin@fernpay.example   (password: FERNPAY_ADMIN_PASSWORD)
-  Grafana    https://grafana.$DOMAIN    admin                   (password: GRAFANA_ADMIN_PASSWORD)
+  Grafana    https://grafana.$DOMAIN    public, read-only; admin to edit (password: GRAFANA_ADMIN_PASSWORD)
   Fernpay    https://fernpay.$DOMAIN    demo  (FERNPAY_BASIC_PASSWORD), after: deploy/vm/fernpay.sh $TARGET start
 Passwords are in $SECRETS.
 MSG

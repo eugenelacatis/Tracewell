@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
 import { logoutAction } from "@/app/actions";
-import { isDemoMode } from "@/lib/demo";
+import { grafanaUrl, isDemoMode } from "@/lib/demo";
 import type { AuthContext } from "@/lib/query";
 import { ProjectSwitcher } from "./project-switcher";
 
@@ -26,6 +26,7 @@ export function AppShell({
   children: ReactNode;
 }): ReactNode {
   const demo = isDemoMode();
+  const grafana = grafanaUrl();
   const navItems = demo ? NAV_ITEMS.filter((item) => item.key !== "api-keys") : NAV_ITEMS;
   return (
     <>
@@ -46,6 +47,11 @@ export function AppShell({
                 {item.label}
               </Link>
             ))}
+            {grafana && (
+              <a href={grafana} target="_blank" rel="noreferrer">
+                Platform health ↗
+              </a>
+            )}
           </nav>
         </div>
         <div className="topbar-right">

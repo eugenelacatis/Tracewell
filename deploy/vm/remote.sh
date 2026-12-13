@@ -47,7 +47,8 @@ port=443; [ "$SCHEME" = http ] && port=80
 # Certificates take a few seconds on the first run; --resolve checks this machine's Caddy.
 url_host="app.$DOMAIN";     check "dashboard"            200 "$SCHEME://$url_host/"
 url_host="app.$DOMAIN";     check "guest sign-in"        307 "$SCHEME://$url_host/demo"
-url_host="grafana.$DOMAIN"; check "grafana"              200 "$SCHEME://$url_host/api/health"
+url_host="grafana.$DOMAIN"; check "grafana dashboard, no login" 200 "$SCHEME://$url_host/api/dashboards/uid/tracewell"
+url_host="grafana.$DOMAIN"; check "grafana admin needs login"   403 "$SCHEME://$url_host/api/admin/settings"
 url_host="api.$DOMAIN";     check "api needs a session"  401 "$SCHEME://$url_host/v1/me"
 url_host="api.$DOMAIN";     check "repo's dev key is off" 401 "$SCHEME://$url_host/v1/ingest" \
   -X POST -H 'Authorization: Bearer tw_dev_localkey' -H 'Content-Type: application/json' -d '{}'

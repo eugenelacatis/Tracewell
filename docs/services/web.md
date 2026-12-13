@@ -46,6 +46,7 @@ With `WEB_DEMO_MODE=true`, visitors never see a login form. Graders and anyone e
 | `WEB_DEMO_MODE` | unset, so off (`true` in compose and the Helm chart) |
 | `WEB_DEMO_EMAIL` / `WEB_DEMO_PASSWORD` | unset (`dev@tracewell.local` / `tracewell` in compose and the Helm chart, the public seed user) |
 | `WEB_DEMO_VIDEO_URL` | unset, which hides the video button |
+| `WEB_GRAFANA_URL` | unset, which hides the link. Set it to a public Grafana address to show "Platform health ↗" in the nav |
 
 ## Run locally
 

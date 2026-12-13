@@ -22,6 +22,12 @@ export function demoVideoUrl(): string | null {
   return url ? url : null;
 }
 
+/** Public Grafana dashboard for the platform itself. The nav link is hidden when this is unset. */
+export function grafanaUrl(): string | null {
+  const url = process.env.WEB_GRAFANA_URL?.trim();
+  return url ? url : null;
+}
+
 /** Where the dashboard's sign-in step sends people: /demo in demo mode, otherwise /login. */
 export function signInPath(): "/demo" | "/login" {
   return isDemoMode() ? "/demo" : "/login";

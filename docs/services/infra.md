@@ -419,7 +419,7 @@ published ports (80 and 443) and gets real HTTPS certificates:
 |---|---|
 | `app.<domain>` | dashboard (visitors are signed in as a guest of Fernpay's org) |
 | `api.<domain>` | Envoy gateway: ingest (HTTP and gRPC) and the read API |
-| `grafana.<domain>` | Grafana (admin login) |
+| `grafana.<domain>` | Grafana, public read-only (admin login to edit) |
 | `fernpay.<domain>` | the Fernpay demo app, password-protected; answers `502` while it's stopped |
 
 `<domain>` defaults to `<ip-with-dashes>.sslip.io`, a free name that resolves to the IP.
@@ -438,6 +438,11 @@ deploy/vm/aws.sh stop                       # keeps the disk and address; destro
 - **Seed credentials are disabled.** The repo's `dev@tracewell.local` login and `tw_dev_localkey`,
   `tw_demo_otherkey` and load-test keys are public, so `tenant.sql` revokes them on the VM, and `up.sh` checks
   that they're rejected.
+- **Grafana is public and read-only:** anyone can view the "Tracewell overview" dashboard without signing in
+  (role `Viewer`), and the dashboard's "Platform health" link opens it. Its top row shows traces per second,
+  ingest acknowledgement p95 (the wait for Kafka, the main part of ingest latency), consumer lag, dead
+  letters and evals per second. A viewer can run read queries against Prometheus, which holds platform
+  metrics only (including per-project rate-limit counts), no prompts or customer data.
 - **Secrets:** the Claude key is read from `~/.tracewell.env`; the other passwords are generated once into
   `~/.tracewell-vm.env` on your machine (keep it: it has the demo logins). Neither is in the repo. The server's
   copy is `~/tracewell/.env`, mode 600.
