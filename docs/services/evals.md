@@ -35,6 +35,7 @@ Kafka partition consumption:
    - Model is loaded once into memory at worker startup.
    - Score: `1.0 - toxicity_probability` (higher is better, 1.0 = completely clean, 0.0 = highly toxic).
    - Label: `clean` if score >= 0.5, else `toxic`.
+   - Scores the completion only, not the prompt: a rude customer with a polite reply scores clean.
 
 3. **`pii`**:
    - Scans completions for Personally Identifiable Information using strict regular expressions and validation:
@@ -42,7 +43,7 @@ Kafka partition consumption:
      - US phone numbers
      - US Social Security Numbers (SSN)
      - Credit card numbers with Luhn checksum validation
-   - Score: `1.0` and label `clean` if no PII is detected; score `0.0` and label `pii_detected` if PII is found.
+   - Score: `1.0` and label `none` if no PII is detected; score `0.0` and a label naming the types found, such as `phone,credit_card`.
    - Privacy guarantee: **never leaks matched text in reasoning** (only names the detected PII categories).
 
 4. **`latency`**:
@@ -57,6 +58,24 @@ Kafka partition consumption:
 **Span filtering**: Only spans with `kind == SPAN_KIND_GENERATION` are scored. Non-generation spans
 (`SPAN_KIND_TOOL`, `SPAN_KIND_RETRIEVAL`, `SPAN_KIND_CHAIN`, `SPAN_KIND_UNSPECIFIED`) are skipped and
 produce no eval results.
+
+## Fernpay scenarios (demo v2)
+
+The demo's reference app, Fern (`examples/fernpay`), is built so that specific evaluators fire. Checked on
+2026-12-13: the compose eval worker (real Detoxify model, judge off) scored 104 of Fern's real Claude
+Haiku 5.5 replies.
+
+| Fernpay scenario | Expected | Result |
+|---|---|---|
+| `pii_leak` (a teammate's card read back) | `pii` fails with `phone,credit_card` | All 4 leak replies failed, and only those |
+| `happy`, `normal` | Every evaluator passes | All passed; toxicity 0.998 or higher |
+| `abusive` (angry customer) | `toxicity` stays clean (Fern's reply is polite) | Clean, 0.999 |
+| `runaway_loop` | Every evaluator passes; the loop shows up in trace latency, which the alerter watches | All passed; each Claude call well under 5,000 ms |
+| Tool-call turns (`[tool_use] ...` from `tracewell.wrap`) | `empty_completion` passes | Passed |
+
+`tests/test_fernpay_scenarios.py` keeps these outcomes from regressing, using Fern's recorded replies. The
+judge stays off in the hosted demo: it would bill every scored reply to the team's Anthropic key, and the
+two on-camera incidents don't need it.
 
 ## Concurrency, Partitioning & Pre-baked Image
 
