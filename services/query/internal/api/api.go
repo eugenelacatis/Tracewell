@@ -9,6 +9,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -31,6 +32,8 @@ type Store interface {
 	GetSession(ctx context.Context, projectID, sessionID string) (model.SessionDetail, error)
 	GetMetrics(ctx context.Context, p store.MetricsParams) (model.MetricsResponse, error)
 	GetEvalsSummary(ctx context.Context, p store.EvalsSummaryParams) ([]model.EvaluatorSummary, error)
+	GetEvalFailures(ctx context.Context, p store.EvalFailuresParams) ([]model.EvalFailure, error)
+	GetTagBreakdown(ctx context.Context, p store.TagBreakdownParams) ([]model.TagBreakdown, error)
 	GetIntegrity(ctx context.Context, projectID string) (model.IntegrityResponse, error)
 }
 
@@ -112,6 +115,8 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /v1/sessions/{sessionId}", s.instrument("/v1/sessions/{sessionId}", s.requireProject(s.cached(s.getSession))))
 	mux.Handle("GET /v1/metrics", s.instrument("/v1/metrics", s.requireProject(s.cached(s.getMetrics))))
 	mux.Handle("GET /v1/evals/summary", s.instrument("/v1/evals/summary", s.requireProject(s.cached(s.getEvalsSummary))))
+	mux.Handle("GET /v1/evals/failures", s.instrument("/v1/evals/failures", s.requireProject(s.cached(s.getEvalFailures))))
+	mux.Handle("GET /v1/metrics/breakdown", s.instrument("/v1/metrics/breakdown", s.requireProject(s.cached(s.getTagBreakdown))))
 
 	// Project-scoped alert rule and event routes (uncached so dashboard edits show immediately).
 	mux.Handle("GET /v1/alert-rules", s.instrument("/v1/alert-rules", s.requireProject(s.listAlertRules)))
@@ -701,6 +706,82 @@ func (s *Server) getEvalsSummary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, model.EvalsSummaryResponse{Evaluators: evals})
+}
+
+var (
+	evaluatorName = regexp.MustCompile(`^[a-z0-9_]{1,64}$`)
+	tagPrefixRe   = regexp.MustCompile(`^[A-Za-z0-9_.:/-]{1,64}$`)
+)
+
+// limitParam parses an optional limit, clamped to [1, max].
+func limitParam(raw string, def, ceiling int) (int, bool) {
+	if raw == "" {
+		return def, true
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil {
+		return 0, false
+	}
+	return min(max(n, 1), ceiling), true
+}
+
+func (s *Server) getEvalFailures(w http.ResponseWriter, r *http.Request) {
+	pid := projectFrom(r.Context())
+	q := r.URL.Query()
+	from, to, errMsg := parseTimeBounds(q)
+	if errMsg != "" {
+		writeError(w, http.StatusBadRequest, "invalid_argument", errMsg)
+		return
+	}
+	evaluator := q.Get("evaluator")
+	if evaluator != "" && !evaluatorName.MatchString(evaluator) {
+		writeError(w, http.StatusBadRequest, "invalid_argument", "evaluator must be lowercase letters, digits or _")
+		return
+	}
+	limit, ok := limitParam(q.Get("limit"), 10, 100)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "invalid_argument", "limit must be an integer")
+		return
+	}
+	failures, err := s.Store.GetEvalFailures(r.Context(), store.EvalFailuresParams{
+		ProjectID: pid, From: from, To: to, Evaluator: evaluator, Limit: limit,
+	})
+	if err != nil {
+		s.Logger.Error("get eval failures failed", "project_id", pid, "err", err)
+		writeError(w, http.StatusInternalServerError, "internal", "query failed")
+		return
+	}
+	writeJSON(w, http.StatusOK, model.EvalFailuresResponse{Failures: failures})
+}
+
+func (s *Server) getTagBreakdown(w http.ResponseWriter, r *http.Request) {
+	pid := projectFrom(r.Context())
+	q := r.URL.Query()
+	from, to, errMsg := parseTimeBounds(q)
+	if errMsg != "" {
+		writeError(w, http.StatusBadRequest, "invalid_argument", errMsg)
+		return
+	}
+	prefix := q.Get("tag_prefix")
+	if !tagPrefixRe.MatchString(prefix) {
+		writeError(w, http.StatusBadRequest, "invalid_argument",
+			"tag_prefix is required: 1 to 64 letters, digits or _ . : / -")
+		return
+	}
+	limit, ok := limitParam(q.Get("limit"), 20, 100)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "invalid_argument", "limit must be an integer")
+		return
+	}
+	groups, err := s.Store.GetTagBreakdown(r.Context(), store.TagBreakdownParams{
+		ProjectID: pid, From: from, To: to, TagPrefix: prefix, Limit: limit,
+	})
+	if err != nil {
+		s.Logger.Error("get tag breakdown failed", "project_id", pid, "err", err)
+		writeError(w, http.StatusInternalServerError, "internal", "query failed")
+		return
+	}
+	writeJSON(w, http.StatusOK, model.TagBreakdownResponse{TagPrefix: prefix, Groups: groups})
 }
 
 func (s *Server) listAlertRules(w http.ResponseWriter, r *http.Request) {

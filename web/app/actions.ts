@@ -38,6 +38,7 @@ export interface APIKeyActionState {
 
 // Visitors share one demo account, so actions that hand out credentials or change the org are off.
 const DEMO_LOCKED = "Creating projects and API keys is turned off in the public demo.";
+const DEMO_RULES_LOCKED = "Alert rules are read-only in the public demo.";
 
 function errorMessage(err: unknown): string {
   if (err instanceof QueryError) return err.message;
@@ -138,6 +139,7 @@ export async function saveAlertRuleAction(
   _prev: ActionState,
   formData: FormData,
 ): Promise<ActionState> {
+  if (isDemoMode()) return { error: DEMO_RULES_LOCKED };
   const id = String(formData.get("id") ?? "").trim();
   const name = String(formData.get("name") ?? "").trim();
   const metric = String(formData.get("metric") ?? "error_rate") as AlertMetric;
@@ -192,6 +194,7 @@ export async function saveAlertRuleAction(
 }
 
 export async function toggleAlertRuleAction(formData: FormData): Promise<void> {
+  if (isDemoMode()) return;
   const id = String(formData.get("id") ?? "").trim();
   const enabled = String(formData.get("enabled") ?? "") === "true";
   if (!id) return;
@@ -205,6 +208,7 @@ export async function toggleAlertRuleAction(formData: FormData): Promise<void> {
 }
 
 export async function deleteAlertRuleAction(formData: FormData): Promise<void> {
+  if (isDemoMode()) return;
   const id = String(formData.get("id") ?? "").trim();
   if (!id) return;
   try {

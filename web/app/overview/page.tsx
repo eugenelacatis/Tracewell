@@ -9,9 +9,23 @@ import {
 } from "@/components/charts";
 import { AppShell } from "@/components/shell";
 import { ErrorState, ScoreBadge } from "@/components/states";
-import { formatCost, formatDuration, formatNumber } from "@/lib/format";
-import { getEvalsSummary, getMetrics, requireAuth } from "@/lib/query";
-import type { EvaluatorSummary, MetricsResponse } from "@/lib/types";
+import { formatCost, formatDuration, formatNumber, formatTime } from "@/lib/format";
+import {
+  getEvalFailures,
+  getEvalsSummary,
+  getMetrics,
+  getTagBreakdown,
+  requireAuth,
+} from "@/lib/query";
+import type { EvalFailure, EvaluatorSummary, MetricsResponse, TagBreakdown } from "@/lib/types";
+
+// Traces tagged "customer:<name>" are grouped into the spend-by-customer table.
+const CUSTOMER_TAG_PREFIX = "customer:";
+
+// "phone,credit_card" reads as "phone, credit card".
+function readableLabel(label: string): string {
+  return label.split(",").map((part) => part.replaceAll("_", " ")).join(", ");
+}
 
 type RangeKey = "15m" | "1h" | "6h" | "24h";
 
@@ -52,10 +66,12 @@ export default async function OverviewPage({
 
   let metrics: MetricsResponse | null = null;
   let evaluators: EvaluatorSummary[] = [];
+  let failures: EvalFailure[] = [];
+  let customers: TagBreakdown[] = [];
   let loadError: unknown = null;
 
   try {
-    const [m, ev] = await Promise.all([
+    const [m, ev, fl, bd] = await Promise.all([
       getMetrics({
         from,
         to,
@@ -63,9 +79,13 @@ export default async function OverviewPage({
         model: selectedModel || undefined,
       }),
       getEvalsSummary({ from, to }),
+      getEvalFailures({ from, to, limit: 10 }),
+      getTagBreakdown({ tagPrefix: CUSTOMER_TAG_PREFIX, from, to }),
     ]);
     metrics = m;
     evaluators = ev.evaluators;
+    failures = fl.failures;
+    customers = bd.groups;
   } catch (err) {
     unstable_rethrow(err);
     loadError = err;
@@ -78,6 +98,7 @@ export default async function OverviewPage({
   const totalCost = points.reduce((s, p) => s + p.costUsd, 0);
   const peakP95 = Math.max(...points.map((p) => p.p95LatencyMs), 0);
   const errPct = totalTraces > 0 ? (totalErrors / totalTraces) * 100 : 0;
+  const customerSpend = customers.reduce((s, c) => s + c.costUsd, 0);
 
   return (
     <AppShell auth={auth} active="overview">
@@ -134,6 +155,62 @@ export default async function OverviewPage({
         <ErrorState error={loadError} />
       ) : (
         <div className="stack-lg">
+          <section className="stack-md" aria-labelledby="attention-heading">
+            <div>
+              <h2 id="attention-heading">Needs attention</h2>
+              <p className="muted">
+                The newest failed checks in this window. Open one to see the exact prompt and reply.
+              </p>
+            </div>
+            {failures.length === 0 ? (
+              <div className="card state">
+                <p className="muted">No failed checks in this window.</p>
+              </div>
+            ) : (
+              <div className="card table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Check</th>
+                      <th>Found</th>
+                      <th>User</th>
+                      <th>Session</th>
+                      <th>When</th>
+                      <th className="num">Trace</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {failures.map((f) => (
+                      <tr key={`${f.traceId}-${f.spanId}-${f.evaluator}`}>
+                        <td>
+                          <span className="badge error">{f.evaluator}</span>
+                        </td>
+                        <td>{readableLabel(f.label)}</td>
+                        <td className="mono">{f.userId || "-"}</td>
+                        <td>
+                          {f.sessionId ? (
+                            <Link
+                              href={`/sessions/${encodeURIComponent(f.sessionId)}`}
+                              className="mono"
+                            >
+                              {f.sessionId}
+                            </Link>
+                          ) : (
+                            <span className="muted">-</span>
+                          )}
+                        </td>
+                        <td>{formatTime(f.createdAt)}</td>
+                        <td className="num">
+                          <Link href={`/traces/${f.traceId}`}>Open trace</Link>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+
           <section className="kpi-strip" aria-label="Summary totals">
             <div className="card kpi-cell">
               <span className="kpi-label">Traces</span>
@@ -162,6 +239,57 @@ export default async function OverviewPage({
             <ErrorRateChart points={points} />
             <LatencyChart points={points} />
             <CostChart points={points} />
+          </section>
+
+          <section className="stack-md" aria-labelledby="customers-heading">
+            <div>
+              <h2 id="customers-heading">Spend by customer</h2>
+              <p className="muted">
+                Traces tagged <code className="mono">{CUSTOMER_TAG_PREFIX}&lt;name&gt;</code>, all
+                models, highest spend first
+              </p>
+            </div>
+            {customers.length === 0 ? (
+              <div className="card state">
+                <p className="muted">
+                  No traces tagged <code className="mono">{CUSTOMER_TAG_PREFIX}&lt;name&gt;</code> in
+                  this window. Add the tag when you open a trace to see spend per customer.
+                </p>
+              </div>
+            ) : (
+              <div className="card table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Customer</th>
+                      <th className="num">Traces</th>
+                      <th className="num">Errors</th>
+                      <th className="num">p95 latency</th>
+                      <th className="num">Spend</th>
+                      <th className="num">Share</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {customers.map((c) => (
+                      <tr key={c.tag}>
+                        <td>
+                          <strong>{c.value}</strong>
+                        </td>
+                        <td className="num">{formatNumber(c.traceCount)}</td>
+                        <td className="num">{formatNumber(c.errorCount)}</td>
+                        <td className="num">{formatDuration(c.p95LatencyMs)}</td>
+                        <td className="num">{formatCost(c.costUsd)}</td>
+                        <td className="num">
+                          {customerSpend > 0
+                            ? `${((c.costUsd / customerSpend) * 100).toFixed(0)}%`
+                            : "-"}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </section>
 
           <section className="stack-md">

@@ -196,6 +196,40 @@ type EvalsSummaryResponse struct {
 	Evaluators []EvaluatorSummary `json:"evaluators"`
 }
 
+// EvalFailure is one failed eval (score < 0.5) with enough context to link to its trace.
+type EvalFailure struct {
+	TraceID   string  `json:"traceId"`
+	SpanID    string  `json:"spanId"`
+	SpanName  string  `json:"spanName"`
+	Evaluator string  `json:"evaluator"`
+	Score     float64 `json:"score"`
+	Label     string  `json:"label"`
+	Reasoning string  `json:"reasoning"`
+	CreatedAt Time    `json:"createdAt"`
+	TraceName string  `json:"traceName"`
+	SessionID string  `json:"sessionId"`
+	UserID    string  `json:"userId"`
+}
+
+type EvalFailuresResponse struct {
+	Failures []EvalFailure `json:"failures"`
+}
+
+// TagBreakdown is one tag's rollup in GET /v1/metrics/breakdown.
+type TagBreakdown struct {
+	Tag          string  `json:"tag"`   // the whole tag, such as "customer:lumen-labs"
+	Value        string  `json:"value"` // the tag without the prefix, such as "lumen-labs"
+	TraceCount   uint64  `json:"traceCount"`
+	ErrorCount   uint64  `json:"errorCount"`
+	CostUsd      float64 `json:"costUsd"`
+	P95LatencyMs float64 `json:"p95LatencyMs"`
+}
+
+type TagBreakdownResponse struct {
+	TagPrefix string         `json:"tagPrefix"`
+	Groups    []TagBreakdown `json:"groups"`
+}
+
 // Alert rule and event models (round 2).
 
 type AlertRule struct {

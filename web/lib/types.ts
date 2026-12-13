@@ -136,6 +136,38 @@ export interface MetricsResponse {
   models: string[];
 }
 
+export interface EvalFailure {
+  traceId: string;
+  spanId: string;
+  spanName: string;
+  evaluator: string;
+  score: number;
+  label: string;
+  reasoning: string;
+  createdAt: string;
+  traceName: string;
+  sessionId: string;
+  userId: string;
+}
+
+export interface EvalFailuresResponse {
+  failures: EvalFailure[];
+}
+
+export interface TagBreakdown {
+  tag: string;
+  value: string;
+  traceCount: number;
+  errorCount: number;
+  costUsd: number;
+  p95LatencyMs: number;
+}
+
+export interface TagBreakdownResponse {
+  tagPrefix: string;
+  groups: TagBreakdown[];
+}
+
 export interface EvaluatorSummary {
   evaluator: string;
   count: number;
