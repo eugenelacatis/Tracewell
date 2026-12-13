@@ -13,6 +13,7 @@ dependencies = [
 
 [project.scripts]
 fernpay = "fernpay.app:main"
+fernpay-traffic = "fernpay.traffic:main"
 
 [tool.uv.sources]
 tracewell = { path = "../../sdk/python", editable = true }

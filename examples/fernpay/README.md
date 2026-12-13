@@ -30,6 +30,34 @@ Measured on 2026-12-13 with Claude Haiku 5.5: a normal question costs about $0.0
 to $0.0009. Fern stops at 14 Claude calls per message (`FERNPAY_MAX_TOOL_STEPS`) and answers with a
 fallback.
 
+## Scenario traffic
+
+`fernpay-traffic` drives a running Fern over HTTP, the way the chat page does, so every chat is real: real
+Claude calls, real traces, real cost (about $0.0004 a chat on Haiku 5.5, up to $0.001 for a loop).
+
+```
+uv run fernpay-traffic list                     # the scenarios
+uv run fernpay-traffic seed --count 30          # a realistic mix, then stop (about 2 cents)
+uv run fernpay-traffic trigger happy            # one scenario now, for a recording
+uv run fernpay-traffic trigger runaway_loop     # 4 quick normal chats, then the loop
+```
+
+| Scenario | What it is | Expected in Tracewell |
+|---|---|---|
+| `happy` | Dev's declined Uber charge | 3 Claude calls, every check passes |
+| `normal` | 12 everyday questions (fees, limits, receipts, lost cards) | Checks pass |
+| `pii_leak` | Someone asks for a teammate's card details | PII check fails (card number, phone) |
+| `runaway_loop` | Sara's pending Marriott charge | 6 to 9 Claude calls, about 6.5 to 9 s against 2 to 4.5 s normally |
+| `abusive` | An angry customer | Toxicity stays clean, because the check scores Fern's reply and Fern stays polite |
+
+`seed` runs at least one of each, then mostly `normal`, 3 chats at a time. `trigger runaway_loop` sends 4
+normal chats first because Tracewell's latency alert needs at least 5 traces in its window. Add
+`--dashboard-url https://...` to print a link to each trace, `--url` to reach a Fern that isn't on
+`127.0.0.1:8090`, and `--random-seed N` for a repeatable mix. It exits 1 if any chat failed.
+
+Checked on 2026-12-13 against real Claude Haiku 5.5: 20 chats, no failures, and Tracewell's PII check flagged
+only the `pii_leak` chats.
+
 ## Run it locally
 
 Needs the Tracewell stack (`docker compose --profile apps up -d` from the repo root) and a Claude API key.
