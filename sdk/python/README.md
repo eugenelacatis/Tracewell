@@ -60,6 +60,47 @@ An exception that leaves a span (including `asyncio.CancelledError` and `Keyboar
 unchanged. The current trace and span live in `contextvars`, so nesting follows threads and asyncio
 tasks without passing objects around.
 
+## Record Claude calls automatically
+
+```python
+import tracewell
+from anthropic import Anthropic
+
+client = tracewell.wrap(Anthropic())  # the only change; client is used as before
+client.messages.create(model="claude-haiku-5-5", max_tokens=200, messages=[{"role": "user", "content": "hi"}])
+```
+
+`wrap()` works on `Anthropic` and `AsyncAnthropic`, patches `messages.create` and
+`beta.messages.create` on that client, and returns the same client. Each call becomes a generation
+span with:
+
+- the prompt (`system` first, then `messages`) and the reply. A tool call appears in the reply as
+  `[tool_use] name {input}`.
+- the model that answered, input and output tokens (input includes cache reads and writes), and cost
+- request settings such as `max_tokens` and the tool names, and `stop_reason` in the metadata
+- `ERROR` status if the call raises. The exception reaches your code unchanged.
+
+To group calls into one trace and set the session and user, open a trace around them:
+
+```python
+tw = tracewell.Tracewell()
+client = tracewell.wrap(Anthropic(), tw)
+
+with tw.trace("support chat", session_id="chat-42", user_id="user-7"):
+    with tw.span("lookup_order", kind="tool"):  # your own steps still use tw.span
+        ...
+    client.messages.create(...)
+```
+
+**Cost** comes from the list prices in `src/tracewell/pricing.py`, including prompt caching, Haiku 5.5's
+long-prompt rate, fast mode and US-only inference. A model that isn't in the table gets no cost (0) and
+a warning. Web search fees are not included, and with server-side fallback or compaction only the final
+response's usage is counted.
+
+**Not recorded:** `stream=True`, `messages.stream()`, `messages.parse()`, the beta tool runner,
+`with_raw_response` calls, and copies made with `client.with_options()` unless you wrap them too.
+Thinking signatures and base64 file data are left out of the recorded prompt.
+
 ## How sending works
 
 - Finished traces go into an in-memory queue (max 10,000; beyond that new traces are dropped with a
@@ -91,4 +132,5 @@ uv run ruff check && uv run ruff format --check
 
 Tests cover the batch thresholds (count, time, bytes), seq and idempotency key per batch (not per
 retry), the 5xx backoff schedule, no retry on `400`/`401`/`413`, `Retry-After`, and the span tree,
-error and generation fields in the JSON.
+error and generation fields in the JSON. `wrap()` is tested against the real `anthropic` package (a dev
+dependency only) with a fake network, so no API key is needed.
