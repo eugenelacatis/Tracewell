@@ -22,6 +22,17 @@ export function demoVideoUrl(): string | null {
   return url ? url : null;
 }
 
+/**
+ * Whether this signed-in user is the shared public demo account. Only that account is restricted:
+ * anyone else who signs in (a real customer's admin) keeps full access while demo mode is on.
+ * With demo mode on but no demo email configured, everyone is restricted, so it fails closed.
+ */
+export function isDemoGuest(email: string): boolean {
+  if (!isDemoMode()) return false;
+  const guest = demoCredentials()?.email.toLowerCase();
+  return !guest || email.toLowerCase() === guest;
+}
+
 /** Public Grafana dashboard for the platform itself. The nav link is hidden when this is unset. */
 export function grafanaUrl(): string | null {
   const url = process.env.WEB_GRAFANA_URL?.trim();

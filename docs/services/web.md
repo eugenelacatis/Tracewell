@@ -28,6 +28,7 @@ Session tokens sit in `tw_session` (`httpOnly`, `sameSite: "lax"`) and the activ
 With `WEB_DEMO_MODE=true`, visitors never see a login form. Graders and anyone else can open the dashboard from the landing page.
 
 - Every place that used to redirect to `/login` (no session, or a `401` from `query-svc`) redirects to `/demo` instead. If Redis restarts and drops sessions, the next click signs the visitor back in.
+- The restrictions below apply only to that shared demo account. Anyone who signs in at `/login` as another user (on the VM, the Fernpay admin) has full access.
 - All visitors share the demo user (`WEB_DEMO_EMAIL`), which belongs to `org_dev` only, so tenant isolation still holds: a `proj_demo` trace URL returns `404`.
 - The shell hides **API Keys** and **Sign out** and shows a "Public demo" chip. The create-key, revoke-key, create-project and logout server actions refuse to run.
 - Alert rules are read-only: the create, edit, enable/disable and delete controls are hidden and their server actions refuse to run. Each rule's `target` (a Slack or webhook URL that anyone could post to) is blanked on the server, so it never reaches the visitor's browser.

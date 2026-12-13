@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
 import { logoutAction } from "@/app/actions";
-import { grafanaUrl, isDemoMode } from "@/lib/demo";
+import { grafanaUrl, isDemoGuest } from "@/lib/demo";
 import type { AuthContext } from "@/lib/query";
 import { ProjectSwitcher } from "./project-switcher";
 
@@ -25,7 +25,7 @@ export function AppShell({
   active: NavSection;
   children: ReactNode;
 }): ReactNode {
-  const demo = isDemoMode();
+  const demo = isDemoGuest(auth.me.user.email);
   const grafana = grafanaUrl();
   const navItems = demo ? NAV_ITEMS.filter((item) => item.key !== "api-keys") : NAV_ITEMS;
   return (

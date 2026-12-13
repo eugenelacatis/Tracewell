@@ -3,13 +3,13 @@ import { unstable_rethrow } from "next/navigation";
 import { APIKeysManager } from "@/components/api-keys-manager";
 import { AppShell } from "@/components/shell";
 import { ErrorState } from "@/components/states";
-import { isDemoMode } from "@/lib/demo";
+import { isDemoGuest } from "@/lib/demo";
 import { listAPIKeys, requireAuth } from "@/lib/query";
 import type { APIKeyItem } from "@/lib/types";
 
 export default async function APIKeysPage(): Promise<ReactNode> {
   const auth = await requireAuth();
-  if (isDemoMode()) {
+  if (isDemoGuest(auth.me.user.email)) {
     return (
       <AppShell auth={auth} active="api-keys">
         <div className="page-head">
