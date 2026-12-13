@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Fernpay</title>
+  <style>
+    :root { --ink: #14231c; --muted: #5d6b64; --line: #dfe5e1; --fern: #2f7d55; --bg: #f6f8f6; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: var(--ink); background: var(--bg); }
+    header { display: flex; align-items: center; justify-content: space-between; padding: 14px 28px; background: #fff; border-bottom: 1px solid var(--line); }
+    .logo { font-weight: 700; font-size: 18px; color: var(--fern); letter-spacing: -0.02em; }
+    .logo span { color: var(--ink); font-weight: 500; }
+    select { font: inherit; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+    main { display: grid; grid-template-columns: 1fr 420px; gap: 24px; padding: 24px 28px; max-width: 1240px; margin: 0 auto; }
+    .panel { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 20px; }
+    h2 { margin: 0 0 4px; font-size: 20px; }
+    .sub { color: var(--muted); margin: 0 0 18px; }
+    .card { display: flex; justify-content: space-between; align-items: end; padding: 18px; border-radius: 12px; background: linear-gradient(135deg, #2f7d55, #1d4d35); color: #fff; margin-bottom: 20px; }
+    .card .num { font-size: 20px; letter-spacing: 0.08em; }
+    .card small { opacity: 0.8; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { text-align: left; padding: 9px 4px; border-bottom: 1px solid var(--line); }
+    th { color: var(--muted); font-weight: 500; font-size: 13px; }
+    td.amt { text-align: right; font-variant-numeric: tabular-nums; }
+    .status { font-size: 12px; padding: 2px 8px; border-radius: 99px; background: #eef2ef; }
+    .status.declined { background: #fbe9e7; color: #a33a2b; }
+    .status.pending { background: #fff4dc; color: #8a6100; }
+    .chat { display: flex; flex-direction: column; height: calc(100vh - 120px); padding: 0; }
+    .chat-head { padding: 16px 20px; border-bottom: 1px solid var(--line); font-weight: 600; }
+    .chat-head small { display: block; color: var(--muted); font-weight: 400; }
+    #log { flex: 1; overflow-y: auto; padding: 16px 20px; display: flex; flex-direction: column; gap: 10px; }
+    .msg { max-width: 85%; padding: 9px 13px; border-radius: 12px; white-space: pre-wrap; }
+    .me { align-self: flex-end; background: var(--fern); color: #fff; border-bottom-right-radius: 4px; }
+    .fern { align-self: flex-start; background: #eef2ef; border-bottom-left-radius: 4px; }
+    .meta { align-self: flex-start; font-size: 12px; color: var(--muted); margin-top: -6px; }
+    .meta a { color: var(--fern); }
+    form { display: flex; gap: 8px; padding: 14px 20px; border-top: 1px solid var(--line); }
+    input { flex: 1; font: inherit; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; }
+    button { font: inherit; padding: 10px 16px; border: 0; border-radius: 8px; background: var(--fern); color: #fff; cursor: pointer; }
+    button:disabled { opacity: 0.5; cursor: default; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="logo">fernpay <span>· corporate cards</span></div>
+    <label>Signed in as <select id="who"></select></label>
+  </header>
+  <main>
+    <section class="panel">
+      <h2 id="name">…</h2>
+      <p class="sub" id="role"></p>
+      <div class="card"><div><small>Fernpay corporate card</small><div class="num" id="cardnum"></div></div><small id="limit"></small></div>
+      <table>
+        <thead><tr><th>Date</th><th>Merchant</th><th>Status</th><th style="text-align:right">Amount</th></tr></thead>
+        <tbody id="txns"></tbody>
+      </table>
+    </section>
+    <section class="panel chat">
+      <div class="chat-head">Fern<small>AI support · answers in seconds</small></div>
+      <div id="log"></div>
+      <form id="form"><input id="msg" autocomplete="off" placeholder="Ask Fern about a charge, a fee or a card…" /><button id="send">Send</button></form>
+    </section>
+  </main>
+  <script>
+    const $ = (id) => document.getElementById(id);
+    const money = (n) => n.toLocaleString("en-US", { style: "currency", currency: "USD" });
+    let sessionId = null, dashboardUrl = "";
+
+    function add(cls, text) {
+      const el = document.createElement("div");
+      el.className = cls; el.textContent = text;
+      $("log").appendChild(el); $("log").scrollTop = $("log").scrollHeight;
+      return el;
+    }
+
+    async function loadAccount() {
+      sessionId = null; $("log").innerHTML = "";
+      add("msg fern", "Hi! I'm Fern. Ask me about a charge, a decline, fees or your card.");
+      const a = await (await fetch(`/api/employees/${$("who").value}/account`)).json();
+      $("name").textContent = a.name;
+      $("role").textContent = `${a.role} · ${a.company}`;
+      $("cardnum").textContent = a.card;
+      $("limit").textContent = `Limit ${money(a.monthly_limit_usd)}/mo`;
+      $("txns").innerHTML = "";
+      for (const t of a.transactions) {
+        const tr = document.createElement("tr");
+        for (const [text, cls] of [[t.date], [t.merchant], [t.status, `status ${t.status}`], [money(t.amount_usd), "amt"]]) {
+          const td = document.createElement("td");
+          if (cls && cls.startsWith("status")) { const s = document.createElement("span"); s.className = cls; s.textContent = text; td.appendChild(s); }
+          else { td.textContent = text; if (cls) td.className = cls; }
+          tr.appendChild(td);
+        }
+        $("txns").appendChild(tr);
+      }
+    }
+
+    $("form").addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const message = $("msg").value.trim();
+      if (!message) return;
+      $("msg").value = ""; $("send").disabled = true;
+      add("msg me", message);
+      const typing = add("msg fern", "…");
+      try {
+        const res = await fetch("/api/chat", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ employee_id: $("who").value, session_id: sessionId, message }),
+        });
+        const r = await res.json();
+        if (!res.ok) throw new Error(r.detail || res.status);
+        sessionId = r.session_id;
+        typing.textContent = r.reply;
+        if (dashboardUrl && r.trace_id) {
+          const meta = add("meta", "");
+          const a = document.createElement("a");
+          a.href = `${dashboardUrl}/traces/${r.trace_id}`; a.target = "_blank"; a.textContent = "View trace in Tracewell";
+          meta.appendChild(a);
+        }
+      } catch (e) {
+        typing.textContent = "Sorry, something went wrong. Please try again.";
+      } finally {
+        $("send").disabled = false; $("msg").focus();
+      }
+    });
+
+    (async () => {
+      dashboardUrl = (await (await fetch("/api/config")).json()).dashboard_url;
+      for (const e of await (await fetch("/api/employees")).json()) {
+        const o = document.createElement("option");
+        o.value = e.id; o.textContent = `${e.name} (${e.role}, ${e.company})`;
+        $("who").appendChild(o);
+      }
+      $("who").value = "emp_dev";
+      $("who").addEventListener("change", loadAccount);
+      loadAccount();
+    })();
+  </script>
+</body>
+</html>
