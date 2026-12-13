@@ -48,7 +48,7 @@ gateway isn't running.
 |---|---|---|
 | `ANTHROPIC_API_KEY` | none | Claude credentials (any credential the `anthropic` package reads works) |
 | `TRACEWELL_HOST`, `TRACEWELL_API_KEY` | `http://localhost:8080`, none | Where Fern's traces go |
-| `FERNPAY_MODEL` | `claude-haiku-5-5` | Claude model for Fern |
+| `FERNPAY_MODEL` | `claude-haiku-5-5` | Claude model for Fern. On Claude Sonnet 5.5 (and Opus 5.5, Opus 5, Fable 5.1 and 5.2), Fern turns on server-side refusal fallbacks: a declined request is rerun on a fallback model in the same call. |
 | `FERNPAY_EFFORT` | `medium` | Effort level |
 | `FERNPAY_MAX_TOOL_STEPS` | `14` | Claude calls allowed per employee message |
 | `FERNPAY_ADDR` | `127.0.0.1:8090` | Listen address (`0.0.0.0:8090` in the image) |

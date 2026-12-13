@@ -118,3 +118,19 @@ def test_prompt_recorded_in_the_trace_includes_tool_results(client, tw, rec, cla
     second = spans_by_name(rec.traces()[0])["anthropic.messages"][1]
     prompt = json.loads(second["generation"]["prompt"])
     assert "merchant_category_blocked" in json.dumps(prompt)
+
+
+def test_sonnet_uses_server_side_fallbacks(client, tw, rec, claude):
+    claude.say("Hi!")
+    Fern(client, tw, model="claude-sonnet-5-5").chat("s8", DEV, "hello")
+    tw.flush()
+
+    assert claude.requests[0]["fallbacks"] == "default"
+    assert claude.headers[0]["anthropic-beta"] == "server-side-fallback-2026-07-01"
+    assert len(spans_by_name(rec.traces()[0])["anthropic.messages"]) == 1  # beta calls are traced too
+
+
+def test_haiku_does_not_send_fallbacks(client, tw, claude):
+    claude.say("Hi!")
+    Fern(client, tw).chat("s9", DEV, "hello")
+    assert "fallbacks" not in claude.requests[0] and "anthropic-beta" not in claude.headers[0]

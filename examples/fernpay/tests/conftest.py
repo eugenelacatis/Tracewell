@@ -27,6 +27,7 @@ class FakeClaude:
 
     def __init__(self) -> None:
         self.requests: list[dict] = []
+        self.headers: list[dict] = []
         self.replies: list[Callable[[dict], dict]] = []
         self.status = 200
 
@@ -41,6 +42,7 @@ class FakeClaude:
     def __call__(self, request: httpx2.Request) -> httpx2.Response:
         body = json.loads(request.content)
         self.requests.append(body)
+        self.headers.append({k.lower(): v for k, v in request.headers.items()})
         if self.status != 200:
             return httpx2.Response(
                 self.status, json={"type": "error", "error": {"type": "api_error", "message": "boom"}}

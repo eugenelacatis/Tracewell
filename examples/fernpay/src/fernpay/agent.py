@@ -37,6 +37,16 @@ keep checking with lookup_transaction until you have its final status.
 - Keep answers short and friendly: two to four sentences, plain text, no markdown headings.
 - You can't change limits, unblock categories, waive fees or refund money. Say who can, per the policy."""
 
+# Models that support server-side refusal fallbacks: if a safety check declines a request, the API reruns
+# it on a fallback model within the same call. The reply names the model that answered; Tracewell records it.
+SERVER_FALLBACK_MODELS = {
+    "claude-fable-5-2",
+    "claude-fable-5-1",
+    "claude-opus-5-5",
+    "claude-opus-5",
+    "claude-sonnet-5-5",
+}
+
 FALLBACK_REPLY = "Sorry, this is taking longer than expected. A Fernpay teammate will follow up by email."
 UNAVAILABLE_REPLY = "Sorry, I can't answer right now. Please try again in a minute."
 
@@ -108,8 +118,12 @@ class Fern:
             f"{SYSTEM_PROMPT}\n\nSigned-in employee: {employee.name}, {employee.role} at "
             f"{COMPANIES[employee.company].name}."
         )
+        create, extra = self._client.messages.create, {}
+        if self.model in SERVER_FALLBACK_MODELS:
+            create = self._client.beta.messages.create
+            extra = {"betas": ["server-side-fallback-2026-07-01"], "fallbacks": "default"}
         for step in range(1, self.max_steps + 1):
-            response = self._client.messages.create(
+            response = create(
                 model=self.model,
                 max_tokens=16000,
                 system=system,
@@ -117,7 +131,9 @@ class Fern:
                 messages=messages,
                 output_config={"effort": self.effort},
                 cache_control={"type": "ephemeral"},
+                **extra,
             )
+            # Passed back unchanged, including thinking blocks and any fallback block.
             messages.append({"role": "assistant", "content": response.content})
 
             if response.stop_reason == "tool_use":
