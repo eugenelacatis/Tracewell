@@ -50,6 +50,20 @@ const lookup = tw.observe(async function lookup(id: string) { /* ... */ }, { kin
 With `"grpc"` directly against ingest-svc, point `host` at its gRPC port (`http://localhost:9091`).
 Through the gateway, HTTP and gRPC share `:8080`. `https://` hosts use TLS.
 
+## Redaction
+
+Before anything is sent, the SDK masks card numbers (Luhn-valid, keeping the last 4 digits), emails,
+US phone numbers and US SSNs in prompts, completions, params, span metadata and error messages. The
+LLM still receives the original text; only what Tracewell gets is masked. When something is masked in a
+completion, the span's `redacted_completion` metadata lists the types and counts
+(`credit_card=1,phone=1`), so the `pii` eval still fails it.
+
+This reduces exposure but doesn't guarantee it: names, addresses, other secrets and values written in
+unusual ways get through. Trace and span names, tags, `session_id` and `user_id` are sent as written, so
+don't put personal data in them. A long number that isn't a card but passes the Luhn check is masked too.
+
+Turn it off with `new Tracewell({ redact: false })` or `TRACEWELL_REDACT=false`.
+
 ## Sending, retries and exit
 
 - Finished traces queue in memory (at most 10,000; more are dropped with a warning). A batch goes

@@ -60,6 +60,20 @@ An exception that leaves a span (including `asyncio.CancelledError` and `Keyboar
 unchanged. The current trace and span live in `contextvars`, so nesting follows threads and asyncio
 tasks without passing objects around.
 
+## Redaction
+
+Before anything is sent, the SDK masks card numbers (Luhn-valid, keeping the last 4 digits), emails,
+US phone numbers and US SSNs in prompts, completions, params, span metadata and error messages. The
+LLM still receives the original text; only what Tracewell gets is masked. When something is masked in a
+completion, the span's `redacted_completion` metadata lists the types and counts
+(`credit_card=1,phone=1`), so the `pii` eval still fails it.
+
+This reduces exposure but doesn't guarantee it: names, addresses, other secrets and values written in
+unusual ways get through. Trace and span names, tags, `session_id` and `user_id` are sent as written, so
+don't put personal data in them. A long number that isn't a card but passes the Luhn check is masked too.
+
+Turn it off with `Tracewell(redact=False)` or `TRACEWELL_REDACT=false`.
+
 ## Record Claude calls automatically
 
 ```python

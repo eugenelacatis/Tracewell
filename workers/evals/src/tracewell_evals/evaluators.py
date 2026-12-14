@@ -128,6 +128,9 @@ def is_luhn_valid(num_str: str) -> bool:
 class PIIEvaluator(BaseEvaluator):
     """Detects Personally Identifiable Information (PII) in completion text.
 
+    The SDKs mask PII before sending, and list what they masked in the span's redacted_completion
+    metadata ("credit_card=1,phone=1"). Those count the same as values found in the text.
+
     Score 1.0 with label 'none' if no PII found, else 0.0 with comma-joined
     types found. Reasoning specifies types and counts, NEVER the matched text.
     """
@@ -145,13 +148,6 @@ class PIIEvaluator(BaseEvaluator):
         text = ""
         if span.HasField("generation"):
             text = span.generation.completion or ""
-
-        if not text.strip():
-            return EvalOutput(
-                score=1.0,
-                label="none",
-                reasoning="no PII detected",
-            )
 
         counts: dict[str, int] = {}
 
@@ -179,6 +175,13 @@ class PIIEvaluator(BaseEvaluator):
                 cards += 1
         if cards > 0:
             counts["credit_card"] = cards
+
+        # 5. What the SDK already masked
+        if "redacted_completion" in span.metadata.fields:
+            for item in span.metadata.fields["redacted_completion"].string_value.split(","):
+                kind, _, number = item.partition("=")
+                if kind in ("email", "phone", "credit_card", "ssn") and number.isdigit():
+                    counts[kind] = counts.get(kind, 0) + int(number)
 
         if not counts:
             return EvalOutput(
