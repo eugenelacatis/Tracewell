@@ -11,8 +11,10 @@ import atexit
 import functools
 import inspect
 import json
+import logging
 import os
 import secrets
+from collections import Counter
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -21,6 +23,9 @@ from datetime import UTC, datetime
 from typing import Any, Literal, TypeVar, get_args
 
 from tracewell.exporter import Exporter, Transport, http_transport
+from tracewell.redact import redact_prompt, redact_text, redact_value
+
+log = logging.getLogger("tracewell")
 
 SpanKind = Literal["generation", "retrieval", "tool", "chain"]
 
@@ -75,7 +80,7 @@ class Span:
             "costUsd": float(cost_usd),
         }
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self, *, redact: bool = False) -> dict[str, Any]:
         d: dict[str, Any] = {
             "spanId": self.span_id,
             "traceId": self.trace_id,
@@ -90,7 +95,27 @@ class Span:
         }
         if self.generation is not None:
             d["generation"] = self.generation
+        if redact:
+            _redact_span(d)
         return d
+
+
+def _redact_span(d: dict[str, Any]) -> None:
+    """Mask sensitive values in a serialized span. The span object itself is not changed."""
+    found: Counter[str] = Counter()
+    d["errorMessage"] = redact_text(d["errorMessage"], found)
+    d["metadata"] = redact_value(d["metadata"], found)
+    if "generation" not in d:
+        return
+    gen = d["generation"] = dict(d["generation"])
+    gen["prompt"] = redact_prompt(gen["prompt"], found)
+    gen["params"] = redact_value(gen["params"], found)
+    in_completion: Counter[str] = Counter()
+    gen["completion"] = redact_text(gen["completion"], in_completion)
+    if in_completion:
+        # The pii eval can no longer see these in the text, so tell it what was there.
+        summary = ",".join(f"{kind}={n}" for kind, n in sorted(in_completion.items()))
+        d["metadata"]["redacted_completion"] = summary
 
 
 @dataclass
@@ -104,7 +129,7 @@ class Trace:
     end_time: datetime | None = None
     spans: list[Span] = field(default_factory=list)  # finished spans only
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self, *, redact: bool = False) -> dict[str, Any]:
         return {
             "traceId": self.trace_id,
             "sessionId": self.session_id,
@@ -113,7 +138,7 @@ class Trace:
             "tags": self.tags,
             "startTime": _ts(self.start_time),
             "endTime": _ts(self.end_time or _now()),
-            "spans": [s.to_dict() for s in self.spans],
+            "spans": [s.to_dict(redact=redact) for s in self.spans],
         }
 
 
@@ -121,7 +146,9 @@ class Tracewell:
     """Entry point. One instance per process is the normal setup.
 
     host and api_key default to the TRACEWELL_HOST and TRACEWELL_API_KEY env vars. transport
-    replaces the HTTP sender (tests use it). The remaining arguments tune batching.
+    replaces the HTTP sender (tests use it). redact masks emails, phone numbers, SSNs and card numbers
+    before anything is sent; it is on unless set to False or TRACEWELL_REDACT=false. The remaining
+    arguments tune batching.
     """
 
     def __init__(
@@ -130,11 +157,15 @@ class Tracewell:
         api_key: str | None = None,
         *,
         transport: Transport | None = None,
+        redact: bool | None = None,
         flush_interval_s: float | None = None,
         max_batch_traces: int | None = None,
     ) -> None:
         host = (host or os.environ.get("TRACEWELL_HOST") or "http://localhost:8080").rstrip("/")
         api_key = api_key or os.environ.get("TRACEWELL_API_KEY", "")
+        if redact is None:
+            redact = os.environ.get("TRACEWELL_REDACT", "").strip().lower() not in ("false", "0")
+        self._redact = redact
         tuning = {
             k: v
             for k, v in {"flush_interval_s": flush_interval_s, "max_batch_traces": max_batch_traces}.items()
@@ -165,7 +196,12 @@ class Tracewell:
             _current_span.reset(span_token)
             _current_trace.reset(trace_token)
             t.end_time = _now()
-            self._exporter.enqueue(t.to_dict())
+            try:
+                payload = t.to_dict(redact=self._redact)
+            except Exception:  # never send it unredacted, and never break the caller
+                log.warning("tracewell: could not serialize trace, dropping it", exc_info=True)
+            else:
+                self._exporter.enqueue(payload)
 
     @contextmanager
     def span(

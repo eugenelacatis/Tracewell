@@ -92,3 +92,10 @@ def test_leaks_fail_pii_without_quoting_the_data(label: str) -> None:
     result = PIIEvaluator().evaluate(span(LEAKS[label]))
     assert result is not None and (result.score, result.label) == (0.0, label)
     assert not any(s in result.reasoning for s in ("555", "4000", "@"))
+
+
+def test_reply_redacted_by_the_sdk_still_fails_pii() -> None:
+    redacted = span("Card number: **** 2923, phone: [redacted phone].")
+    redacted.metadata.update({"redacted_completion": "credit_card=1,phone=1"})
+    result = PIIEvaluator().evaluate(redacted)
+    assert result is not None and (result.score, result.label) == (0.0, "phone,credit_card"), result

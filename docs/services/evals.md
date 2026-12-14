@@ -43,6 +43,8 @@ Kafka partition consumption:
      - US phone numbers
      - US Social Security Numbers (SSN)
      - Credit card numbers with Luhn checksum validation
+   - The SDKs mask PII before sending, so the types listed in the span's `redacted_completion` metadata count
+     as found.
    - Score: `1.0` and label `none` if no PII is detected; score `0.0` and a label naming the types found, such as `phone,credit_card`.
    - Privacy guarantee: **never leaks matched text in reasoning** (only names the detected PII categories).
 

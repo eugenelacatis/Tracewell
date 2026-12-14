@@ -8,6 +8,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { randomBytes } from "node:crypto";
 
 import { Exporter, jsonSafe, type Transport } from "./exporter.js";
+import { redactPrompt, redactText, redactValue, type Found } from "./redact.js";
 import { grpcTransport, httpTransport } from "./transport.js";
 
 export type SpanKind = "generation" | "retrieval" | "tool" | "chain";
@@ -48,6 +49,11 @@ export interface TracewellOptions {
   apiKey?: string;
   /** "http" (protojson, the default), "grpc", or a custom transport (tests use it). */
   transport?: "http" | "grpc" | Transport;
+  /**
+   * Mask emails, phone numbers, SSNs and card numbers before anything is sent. On unless false or
+   * TRACEWELL_REDACT=false.
+   */
+  redact?: boolean;
   flushIntervalMs?: number;
   maxBatchTraces?: number;
 }
@@ -95,8 +101,9 @@ export class Span {
     };
   }
 
-  toJSON(): object {
-    return {
+  /** The span as sent. With redact, sensitive values are masked; the span itself isn't changed. */
+  serialize(redact: boolean): object {
+    const json = {
       spanId: this.spanId,
       traceId: this.traceId,
       parentSpanId: this.parentSpanId,
@@ -109,7 +116,46 @@ export class Span {
       metadata: this.metadata,
       ...(this.generation && { generation: this.generation }),
     };
+    return redact ? redactSpan(json) : json;
   }
+}
+
+interface SpanJson {
+  errorMessage: string;
+  metadata: Record<string, unknown>;
+  generation?: Generation;
+}
+
+/** A plain-JSON copy, so class instances and dates are checked as the strings they are sent as. */
+function plain(value: unknown): unknown {
+  return JSON.parse(JSON.stringify(value, jsonSafe));
+}
+
+// Anything that can't be encoded throws here or in the exporter, which drops the trace.
+function redactSpan<T extends SpanJson>(json: T): T {
+  const found: Found = new Map();
+  const out = {
+    ...json,
+    errorMessage: redactText(json.errorMessage, found),
+    metadata: redactValue(plain(json.metadata), found) as Record<string, unknown>,
+  };
+  if (!out.generation) return out;
+
+  const inCompletion: Found = new Map();
+  out.generation = {
+    ...out.generation,
+    prompt: redactPrompt(out.generation.prompt, found),
+    params: redactValue(plain(out.generation.params), found) as Record<string, unknown>,
+    completion: redactText(out.generation.completion, inCompletion),
+  };
+  if (inCompletion.size > 0) {
+    // The pii eval can no longer see these in the text, so tell it what was there.
+    out.metadata.redacted_completion = [...inCompletion]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([kind, n]) => `${kind}=${n}`)
+      .join(",");
+  }
+  return out;
 }
 
 export class Trace {
@@ -124,6 +170,7 @@ export class Trace {
     readonly sessionId: string,
     readonly userId: string,
     readonly tags: string[],
+    private readonly redact = false,
   ) {}
 
   toJSON(): object {
@@ -135,7 +182,7 @@ export class Trace {
       tags: this.tags,
       startTime: this.startTime.toISOString(),
       endTime: (this.endTime ?? new Date()).toISOString(),
-      spans: this.spans.map((s) => s.toJSON()),
+      spans: this.spans.map((s) => s.serialize(this.redact)),
     };
   }
 }
@@ -202,6 +249,7 @@ function runIn<T>(als: AsyncLocalStorage<Current>, ctx: Current, fn: () => T, do
 /** Entry point. One instance per process is the normal setup. */
 export class Tracewell {
   private readonly exporter: Exporter;
+  private readonly redact: boolean;
   private readonly als = new AsyncLocalStorage<Current>();
 
   constructor(opts: TracewellOptions = {}) {
@@ -213,6 +261,8 @@ export class Tracewell {
         : opts.transport === "grpc"
           ? grpcTransport(host, apiKey)
           : httpTransport(host, apiKey);
+    const env = process.env.TRACEWELL_REDACT?.trim().toLowerCase();
+    this.redact = opts.redact ?? !(env === "false" || env === "0");
     this.exporter = new Exporter(transport, {
       flushIntervalMs: opts.flushIntervalMs,
       maxBatchTraces: opts.maxBatchTraces,
@@ -234,7 +284,7 @@ export class Tracewell {
   trace<T>(name: string, opts: TraceOptions, fn: (trace: Trace) => T): T;
   trace<T>(name: string, a: TraceOptions | ((trace: Trace) => T), b?: (trace: Trace) => T): T {
     const [opts, fn] = typeof a === "function" ? [{}, a] : [a, b!];
-    const t = new Trace(name, opts.sessionId ?? "", opts.userId ?? "", [...(opts.tags ?? [])]);
+    const t = new Trace(name, opts.sessionId ?? "", opts.userId ?? "", [...(opts.tags ?? [])], this.redact);
     return runIn(this.als, { trace: t, span: undefined }, () => fn(t), () => {
       t.endTime = new Date();
       this.exporter.enqueue(t);
