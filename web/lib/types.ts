@@ -131,7 +131,7 @@ export interface MetricPoint {
 }
 
 export interface MetricsResponse {
-  bucket: "1m" | "5m" | "1h";
+  bucket: "1m" | "5m" | "1h" | "1d";
   points: MetricPoint[];
   models: string[];
 }

@@ -362,8 +362,10 @@ func BucketStep(bucket string) (time.Duration, string, error) {
 		return 5 * time.Minute, "INTERVAL 5 MINUTE", nil
 	case "1h":
 		return time.Hour, "INTERVAL 1 HOUR", nil
+	case "1d":
+		return 24 * time.Hour, "INTERVAL 1 DAY", nil
 	default:
-		return 0, "", errors.New("bucket must be 1m, 5m or 1h")
+		return 0, "", errors.New("bucket must be 1m, 5m, 1h or 1d")
 	}
 }
 
@@ -418,7 +420,8 @@ func (c *ClickHouse) GetMetrics(ctx context.Context, p MetricsParams) (model.Met
 		return model.MetricsResponse{}, err
 	}
 
-	q := `SELECT toStartOfInterval(start_time, ` + sqlInterval + `) AS b,
+	// toDateTime: a one-day interval would otherwise come back as a Date.
+	q := `SELECT toDateTime(toStartOfInterval(start_time, ` + sqlInterval + `, 'UTC'), 'UTC') AS b,
 			count() AS trace_count,
 			countIf(status = 'ERROR') AS error_count,
 			quantile(0.50)(duration_ms) AS p50,

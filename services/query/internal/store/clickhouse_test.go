@@ -49,3 +49,22 @@ func TestComputeMissingSeqs(t *testing.T) {
 		t.Fatalf("capped at 20: got len=%d %v", len(got), got)
 	}
 }
+
+func TestBuildMetricPointsDailyBucketsCoverThirtyDays(t *testing.T) {
+	step, _, err := BucketStep("1d")
+	if err != nil {
+		t.Fatal(err)
+	}
+	to := time.Date(2026, 12, 13, 15, 30, 0, 0, time.UTC)
+	day := time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC)
+	pts, err := BuildMetricPoints(to.Add(-30*24*time.Hour), to, step, map[int64]model.MetricPoint{
+		day.Unix(): {T: model.Time(day), TraceCount: 3},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 30 days ending mid-afternoon touch 31 calendar days, the last one being today.
+	if len(pts) != 31 || pts[len(pts)-2].TraceCount != 3 {
+		t.Fatalf("got %d points, yesterday = %+v", len(pts), pts[len(pts)-2])
+	}
+}

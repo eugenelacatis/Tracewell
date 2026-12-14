@@ -10,8 +10,12 @@ const PAD_BOTTOM = 24;
 const PLOT_W = W - PAD_X * 2;
 const PLOT_H = H - PAD_TOP - PAD_BOTTOM;
 
-function timeTick(iso: string): string {
+// Ranges longer than a day are labelled by date; a clock time alone would be ambiguous.
+function timeTick(iso: string, byDate: boolean): string {
   const d = new Date(iso);
+  if (byDate) {
+    return d.toLocaleDateString("en-US", { timeZone: "UTC", month: "short", day: "numeric" });
+  }
   return d.toLocaleTimeString("en-US", {
     timeZone: "UTC",
     hour: "2-digit",
@@ -25,6 +29,7 @@ function AxisTicks({ points }: { points: MetricPoint[] }): ReactNode {
   const first = points[0];
   const mid = points[Math.floor(points.length / 2)];
   const last = points[points.length - 1];
+  const byDate = Date.parse(last.t) - Date.parse(first.t) > 24 * 60 * 60_000;
   return (
     <>
       <line
@@ -42,15 +47,15 @@ function AxisTicks({ points }: { points: MetricPoint[] }): ReactNode {
         className="chart-grid"
       />
       <text x={PAD_X} y={H - 6} className="chart-tick" textAnchor="start">
-        {timeTick(first.t)}
+        {timeTick(first.t, byDate)}
       </text>
       {points.length > 4 && (
         <text x={W / 2} y={H - 6} className="chart-tick" textAnchor="middle">
-          {timeTick(mid.t)}
+          {timeTick(mid.t, byDate)}
         </text>
       )}
       <text x={W - PAD_X} y={H - 6} className="chart-tick" textAnchor="end">
-        {timeTick(last.t)}
+        {timeTick(last.t, byDate)}
       </text>
     </>
   );
