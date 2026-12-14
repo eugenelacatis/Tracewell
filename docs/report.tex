@@ -1,0 +1,298 @@
+\documentclass[conference]{IEEEtran}
+
+\usepackage[utf8]{inputenc}
+\usepackage{graphicx}
+\usepackage{microtype}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta, positioning, fit, backgrounds, shapes.geometric}
+\usepackage[hidelinks]{hyperref}
+
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+
+\renewcommand{\sfdefault}{cmss}
+\renewcommand{\ttdefault}{cmtt}
+\newcommand{\code}[1]{{\normalfont\ttfamily\small #1}}
+
+\title{Catching Silent Telemetry Drops in Distributed LLM Applications with Tracewell}
+
+\author{
+  \IEEEauthorblockN{Eugene Lacatis, Lucas Nguyen, Robbie Tambunting, and Rosnita Dey}
+  \IEEEauthorblockA{Department of Computer Engineering, San Jose State University, San Jose, CA, USA\\
+  CMPE 273, Distributed Systems}
+}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Large language model (LLM) features fail in ways standard HTTP monitoring misses. One user message can trigger retrieval, tool calls, and several model generations that return 200 OK while leaking personal data, looping on a stuck tool, or burning through token budgets. Running safety classifiers inline slows down every user reply, and dropping logs silently during traffic spikes or database restarts makes cost and error numbers untrustworthy. We built Tracewell, a distributed LLM observability platform that decouples ingestion, analytical storage, background evaluation, and sliding-window alerting over Apache Kafka. The stack runs four Go services on the hot path, Python evaluation workers, a Next.js 16 dashboard, an Envoy API gateway, a 3-broker Kafka cluster, and a 2-shard by 2-replica ClickHouse cluster. Unlike existing tracing tools that only show whichever spans happened to arrive, Tracewell assigns every outgoing SDK batch a per-process sequence number (\code{sdk\_instance\_id}, \code{batch\_seq}) and pairs an uncached integrity check (\code{/v1/integrity}) with dead-letter queue replay (\code{dlq-replay}). Across local verification, Tracewell stored 100 of 100 traces across a \code{kill -9} writer crash with zero duplicates, failed open on 20 of 20 requests during a Redis outage, spread 5,976 load-test requests evenly across 6 partitions with 0\% failures, and held a quiet tenant's loopback p95 latency at 2.76~ms (against a 100~ms target) while rejecting 4,345 flood requests from a noisy tenant with HTTP 429. On a live Claude Haiku 5.5 support agent with planted bugs, Tracewell recorded 20 multi-turn chats with zero pipeline errors, caught every leaked card number without storing the raw digits, and separated 6-to-9-call runaway loops (\$0.0006 to \$0.0009, 6.5 to 9~s) from normal 3-call turns (\$0.0004, 2 to 4.5~s).
+\end{abstract}
+
+\begin{IEEEkeywords}
+Distributed systems, LLM observability, Apache Kafka, ClickHouse, batch completeness, Kubernetes, Envoy.
+\end{IEEEkeywords}
+
+\section{Introduction}
+
+A conventional web service either returns a valid HTTP response or throws an error code, so uptime checks and request timers catch most outages. Production LLM features such as support agents and coding assistants break that assumption. A chat turn can return 200 OK while costing triple the normal token budget, reading another customer's credit card number out of a poorly scoped tool, or replying with toxic text.
+
+Teams running LLM features in production run into four operational problems:
+\begin{enumerate}
+  \item Finance and engineering teams cannot tell which customer, model, or tool loop is driving up API spend and tail latency.
+  \item Running neural toxicity models or LLM-as-a-judge prompts inside the request path adds hundreds of milliseconds to every user turn.
+  \item Most telemetry pipelines fire logs on a best-effort basis and drop batches silently when a broker lags or a storage node restarts, which quietly corrupts billing and error totals.
+  \item On a multi-tenant platform, one customer running a runaway script can saturate ingestion and stall everyone else.
+\end{enumerate}
+
+General distributed tracing standards stem from Google's Dapper \cite{dapper} and OpenTelemetry \cite{otel}, which model requests as trees of timed spans. OpenTelemetry handles context propagation and transport well, while leaving token pricing, prompt safety scoring, and batch-loss detection to whichever backend receives the spans. Purpose-built LLM observability tools such as Langfuse \cite{langfuse} and LangSmith \cite{langsmith} add span trees, token accounting, and asynchronous evaluations, and we borrowed that data model directly. Their SDKs still default to best-effort background delivery, so operators see the traces that arrived without a built-in proof of whether batches disappeared mid-outage.
+
+We built Tracewell to address those four operational problems while putting four CMPE 273 distributed systems ideas into practice: partitioned event streaming with independent consumer groups \cite{kafka}, polyglot microservices behind an API gateway, sharded and replicated column storage, and fault tolerance with horizontal pod autoscaling. Every service compiles against one Protocol Buffers schema (\code{proto/trace.proto}) \cite{protobuf}. Every SDK numbers its batches sequentially from 1 so \code{/v1/integrity} can flag exact missing batch numbers and an operator can replay dead-lettered messages through \code{dlq-replay} until zero gaps remain.
+
+\section{System Architecture and Design}
+
+\subsection{Event-Driven Pipeline and Wire Contract}
+
+Tracewell places Apache Kafka \cite{kafka} between ingestion and every downstream reader so slow evaluators, ClickHouse merges, or Slack webhook timeouts never block the caller's application. Fig.~\ref{fig:arch} illustrates the data and control paths across the platform.
+
+\begin{figure*}[t]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}[
+  font=\footnotesize\sffamily,
+  box/.style={draw=black!75, rounded corners=2pt, fill=black!3, align=center, minimum height=0.72cm, inner sep=4pt},
+  store/.style={draw=black!80, rounded corners=2pt, fill=blue!6, align=center, minimum height=0.72cm, inner sep=4pt},
+  kafka/.style={draw=orange!75!black, rounded corners=2pt, fill=orange!10, align=center, minimum height=0.72cm, inner sep=4pt},
+  arr/.style={-{Stealth[length=2.2mm]}, semithick, draw=black!80},
+  darr/.style={-{Stealth[length=2.2mm]}, semithick, dashed, draw=black!65}
+]
+  % Write path top row
+  \node[box, minimum width=2.5cm] (sdk) {Fernpay / SDKs\\(Python / TS)};
+  \node[box, right=0.65cm of sdk, minimum width=2.3cm] (envoy) {Envoy Gateway\\(:8080 HTTP + gRPC)};
+  \node[box, right=0.65cm of envoy, minimum width=2.2cm] (ingest) {\code{ingest-svc}\\(Go :8081/:9091)};
+  \node[kafka, right=0.75cm of ingest, minimum width=2.7cm] (kraw) {Kafka \code{traces.raw}\\(6 parts, RF=3)};
+
+  % Consumers column
+  \node[box, right=0.95cm of kraw, yshift=0.95cm, minimum width=2.4cm] (writer) {\code{writer-svc}\\(Go :8084)};
+  \node[box, right=0.95cm of kraw, yshift=0.0cm, minimum width=2.4cm] (evals) {\code{eval-workers}\\(Python :8085)};
+  \node[box, right=0.95cm of kraw, yshift=-0.95cm, minimum width=2.4cm] (alerter) {\code{alerter}\\(Go :8083)};
+
+  % Sinks column
+  \node[store, right=0.85cm of writer, minimum width=2.5cm] (ch) {ClickHouse\\(2 shards $\times$ 2 repl.)};
+  \node[kafka, right=0.85cm of evals, minimum width=2.5cm] (keval) {Kafka \code{evals.results}\\(6 parts, RF=3)};
+  \node[box, right=0.85cm of alerter, minimum width=2.5cm] (slack) {Postgres +\\Slack / Webhook};
+
+  % DLQ below kafka
+  \node[kafka, below=0.95cm of kraw, minimum width=2.7cm] (dlq) {Kafka \code{traces.dlq}\\$\rightarrow$ \code{dlq-replay}};
+
+  % Read path bottom row
+  \node[box, below=1.45cm of sdk, minimum width=2.5cm] (web) {Next.js 16 Web (:3000)\\+ Read-Only Grafana};
+  \node[box, below=1.45cm of ingest, minimum width=2.2cm] (query) {\code{query-svc}\\(Go :8082)};
+  \node[store, below=0.85cm of query, minimum width=3.5cm] (meta) {Postgres + Redis Cache + Prometheus};
+
+  % Arrows write path
+  \draw[arr] (sdk) -- (envoy);
+  \draw[arr] (envoy) -- (ingest);
+  \draw[arr] (ingest) -- (kraw);
+  \draw[arr] (kraw.east) -- ++(0.35,0) |- (writer.west);
+  \draw[arr] (kraw.east) -- (evals.west);
+  \draw[arr] (kraw.east) -- ++(0.35,0) |- (alerter.west);
+  \draw[arr] (writer) -- (ch);
+  \draw[arr] (evals) -- (keval);
+  \draw[arr] (keval.north) -- ++(0,0.22) -| (writer.south east);
+  \draw[arr] (alerter) -- (slack);
+
+  % DLQ arrow
+  \draw[darr] (kraw) -- node[right, font=\scriptsize] {3x fail} (dlq);
+
+  % Read path arrows
+  \draw[arr] (web.east) -- ++(0.35,0) |- (envoy.south west);
+  \draw[arr] (envoy.south) |- (query.west);
+  \draw[arr] (query) -- (meta);
+  \draw[darr] (ingest.south) -- ++(0,-0.45) -| (meta.north west);
+  \draw[arr] (query.east) -- ++(0.55,0) |- (ch.south east);
+\end{tikzpicture}%
+}
+\caption{Tracewell data and control flow across ingestion, partitioned Kafka topics, sharded ClickHouse storage, asynchronous evaluation and alerting consumers, and the cached query path. Solid arrows denote primary telemetry and query traffic; dashed arrows denote auth/rate-limit lookups and dead-letter routing.}
+\label{fig:arch}
+\end{figure*}
+
+We split languages by workload. Four Go services (\code{ingest-svc}, \code{writer-svc}, \code{query-svc}, and \code{alerter}) handle the high-concurrency network and stream paths with small memory footprints and native gRPC support. Python runs \code{eval-workers} because \code{Detoxify} \cite{detoxify} and the Anthropic SDK live in Python. TypeScript runs the Next.js 16 dashboard and \code{@tracewell/sdk}. Sharing \code{proto/trace.proto} across Go, Python, and TypeScript catches wire mismatches at build time rather than in production, and CI runs \code{buf breaking} on pull requests.
+
+Every service follows the same runtime contract. Configuration comes only from service-prefixed environment variables (\code{INGEST\_}, \code{WRITER\_}, \code{QUERY\_}, \code{ALERTER\_}, \code{EVALS\_}, \code{WEB\_}). Structured JSON logs (\code{log/slog} in Go) carry \code{trace\_id} and \code{project\_id} whenever a request has them. Every backend exposes \code{/healthz} for liveness, \code{/readyz} for dependency checks, and \code{/metrics} for Prometheus. On \code{SIGTERM}, each process stops taking new work, finishes in-flight requests, flushes its Kafka producer, and exits cleanly within Kubernetes's 30-second grace period.
+
+\subsection{Four Deployment Topologies}
+
+The same container images and SQL table names run across four environments by swapping environment variables and storage engines (Table~\ref{tab:targets}).
+
+\begin{table*}[t]
+\centering
+\caption{Deployment Topologies Across Local Compose, kind, AWS EKS, and the Public HTTPS VM}
+\label{tab:targets}
+\begin{tabularx}{\textwidth}{L{2.0cm} Y Y Y Y}
+\toprule
+Component & Compose (daily dev) & kind (local K8s) & AWS EKS (cluster demo) & AWS VM (public HTTPS demo) \\
+\midrule
+Kafka & 1 broker, RF=1 & 3 Strimzi KRaft brokers, RF=3, \code{min.insync.\allowbreak replicas=2} & Same as kind & 1 broker, RF=1 (Compose) \\
+ClickHouse & 1 node (\code{Replacing\allowbreak MergeTree}) & 2 shards $\times$ 2 replicas + 3 Keeper pods & Same as kind & 1 node + 90-day row TTL \\
+Postgres, Redis & 1 each & 1 each (Helm) & 1 each (Helm) & 1 each (seed keys revoked) \\
+Entry points & \code{localhost} ports & \code{localhost:8080}, \code{:3000}, \code{:3300} & Two Layer-4 AWS NLBs (\code{:8080}, \code{:80}) & Caddy HTTPS (\code{app.}, \code{api.}, \code{grafana.}, \code{fernpay.}) \\
+Autoscaling & Off & CPU HPA on \code{ingest} (1 to 4) and \code{evals} (2 to 6) & Same as kind & Off \\
+\bottomrule
+\end{tabularx}
+\end{table*}
+
+Compose uses plain \code{ReplacingMergeTree} tables for fast laptop iteration, including a light mode that boots only the infrastructure dependencies of a single service. Both Kubernetes targets (\code{kind} on 4 local nodes and AWS EKS on three \code{t3.large} EC2 nodes across three availability zones in \code{us-west-2}) run Raft-backed metadata consensus \cite{raft} inside Strimzi Kafka (KRaft mode, no ZooKeeper) \cite{strimzi} and ClickHouse Keeper (3-node ensemble coordinating \code{ReplicatedReplacingMergeTree} local tables behind \code{Distributed} views) \cite{clickhouse}.
+
+We self-hosted Strimzi and the Altinity ClickHouse operator on EKS instead of buying AWS MSK or ClickHouse Cloud so our cluster chaos script could kill real broker and replica pods identically on \code{kind} and AWS. Three \code{t3.large} nodes fit our $\approx$38 baseline pods (35 pods allowed per node by the AWS VPC CNI, whereas \code{t3.medium} caps at 17), and placing nodes in public subnets avoided hourly NAT gateway fees. Because EKS costs roughly \$0.40 per hour continuously, \code{deploy/eks/down.sh} tears down load balancers and PVCs while the EBS CSI driver is still alive, deletes the cluster, and queries AWS APIs directly to fail if any orphaned volume, NLB, or stack remains. To keep a live HTTPS link up all week for graders without leaving EKS running, we added a fourth target (\code{deploy/vm/}) on a single \code{t3.large} Ubuntu VM ($\approx$\$2 per day) behind Caddy automatic TLS, with public repo seed keys revoked (\code{tenant.sql}) and a 90-day ClickHouse TTL (\code{ttl.sql}).
+
+\section{Implementation Details}
+
+\subsection{SDK Auto-Instrumentation and Batch Sequence Numbers}
+
+Both \code{sdk/python} (zero runtime dependencies) and \code{sdk/ts} queue completed traces in memory (up to 10,000 traces, flushing every 1 second, 100 traces, or 4~MB against \code{ingest-svc}'s 5~MB cap). For Anthropic users in Python, \code{tracewell.wrap()} patches \code{messages.create} and \code{beta.messages.create} on both \code{Anthropic} and \code{AsyncAnthropic} clients in one line. Each call records prompt messages, tool calls, model parameters, stop reason, token counts (including cache reads and writes), and dollar cost calculated from built-in list prices (\code{pricing.py}), while stripping base64 file blobs and thinking signatures.
+
+At process start, each SDK generates a random UUID4 \code{sdk\_instance\_id} and numbers outgoing \code{IngestBatch} payloads sequentially (\code{batch\_seq} $= 1, 2, 3, \dots$) with \code{idempotency\_key} set to \code{<sdk\_instance\_id>:<batch\_seq>}. The Python SDK posts to \code{POST /v1/ingest}; \code{@tracewell/sdk} supports both HTTP and HTTP/2 gRPC (\code{tracewell.v1.\allowbreak IngestService/\allowbreak Ingest}). On network errors, HTTP 429 (honoring \code{Retry-After} up to 30 seconds), or 5xx responses, the SDK retries up to 6 times over roughly 15 seconds with $\pm 20\%$ jittered exponential backoff using the identical \code{batch\_seq} and \code{idempotency\_key}. On 400, 401, or 413 (\code{payload\_too\_large}), resending cannot succeed, so the SDK logs a warning and drops or splits future batches without crashing the host app.
+
+\subsection{Envoy Gateway Routing and Fail-Open Ingestion}
+
+Every external request enters Envoy on port 8080 (\code{codec\_type: AUTO}), which multiplexes HTTP/1.1 REST and HTTP/2 gRPC across three routes: \code{/tracewell.v1.\allowbreak IngestService/} to \code{ingest:9091}, \code{POST /v1/ingest} to \code{ingest:8081} (5~MB buffer cap), and \code{/v1/} to \code{query:8082} \cite{envoy}. Envoy attaches \code{x-request-id} headers for log correlation, keeps \code{/ready} and \code{/stats/prometheus} internal on port 9901, and enforces a 1,000 req/s gateway-wide token bucket.
+
+\code{ingest-svc} funnels HTTP and gRPC calls through one Go pipeline (\code{internal/ingest}) with deliberate failure modes:
+\begin{enumerate}
+  \item Hash \code{Authorization: Bearer <tw\_...>} with SHA-256 and look it up in Postgres \code{api\_keys} (cached locally for 60 seconds). The server overwrites \code{project\_id} on the batch and every child trace from that database row so clients can never spoof another tenant. If Postgres is unreachable on a cache miss, \code{ingest-svc} fails closed with HTTP 503 because guessing a tenant would corrupt data isolation.
+  \item Increment a 1-second Redis rate-limit counter (\code{rl:\allowbreak ingest:\allowbreak <project\_id>:\allowbreak <unix\_sec>}, 200 req/s default, \code{EXPIRE 2s}). If Redis times out (200~ms dial, 100~ms read/write), \code{ingest-svc} fails open, increments \code{ingest\_\allowbreak rate\_\allowbreak limit\_\allowbreak errors\_\allowbreak total}, and accepts the trace. Dropping customer telemetry because a rate-limit cache hiccuped would turn a minor blip into permanent data loss, so Redis is omitted from \code{ingest-svc}'s \code{/readyz} probe as well.
+  \item Publish the serialized \code{IngestBatch} protobuf to Kafka \code{traces.raw} keyed by \code{project\_id} with \code{acks=all} and an idempotent producer, returning \code{202 Accepted} only after all in-sync replicas confirm the write.
+\end{enumerate}
+
+All three Kafka topics (\code{traces.raw}, \code{evals.results}, \code{traces.dlq}) use 6 partitions, replication factor 3, and \code{min.insync.replicas = 2}, with message limits raised to 6~MiB on \code{traces.raw} and 8~MiB on \code{traces.dlq} so a 5~MB batch plus dead-letter error metadata never hits Kafka's 1~MB default ceiling. Keying by \code{project\_id} keeps a tenant's events ordered on one partition at the cost of capping one tenant to one partition's throughput, which the 200 req/s per-project limiter guards.
+
+\subsection{Sharded ClickHouse Storage and Dead-Letter Replay}
+
+\code{writer-svc} reads \code{traces.raw} and \code{evals.results} in consumer group \code{writer} with auto-commit turned off. It batches up to 500 rows or 1 second, computes trace rollups (\code{status}, \code{span\_count}, \code{total\_tokens}, \code{cost\_usd}) from child spans, and inserts tables in fixed order: \code{spans}, \code{traces}, \code{evals}, and \code{ingest\_batches} last. Because \code{ingest\_batches} is written last, a batch sequence receipt appears only after its trace and span rows are safely on disk.
+
+On the 2$\times$2 ClickHouse cluster, \code{traces}, \code{spans}, and \code{evals} shard by \code{sipHash64(trace\_id)}, while \code{ingest\_batches} shards by \code{sipHash64(sdk\_instance\_id)}. Deduplication depends on this sharding rule as much as load balance does. \code{ReplacingMergeTree(ingested\_at)} merges duplicates only within a single shard, so a redelivered Kafka message must hash to the same shard as the original write or \code{SELECT ... FINAL} would count it twice. \code{writer-svc} sets \code{distributed\_\allowbreak foreground\_\allowbreak insert = 1} so each insert blocks until the owning shard persists the part before Kafka offsets commit. If an insert fails 3 times (retrying after 2 seconds and 5 seconds) or protobuf decoding fails, \code{writer-svc} publishes a \code{DeadLetter} record to \code{traces.dlq} and commits the source offset only after the DLQ write succeeds.
+
+Operators recover failed batches with \code{dlq-replay} (shipped inside the \code{writer} image). \code{dlq-replay inspect} reads \code{traces.dlq} without committing offsets, \code{inject-demo-gap} writes a 5-batch sequence with \code{batch\_seq = 3} routed straight to \code{traces.dlq}, and \code{replay} republishes dead-lettered payloads back to their source topic under consumer group \code{dlq-replayer}. Replaying the same message twice is safe because \code{ReplacingMergeTree} collapses duplicate keys (\code{(project\_id, start\_time, trace\_id)} on \code{traces} and \code{(project\_id, sdk\_instance\_id, batch\_seq)} on \code{ingest\_batches}) under \code{FINAL}.
+
+\subsection{Asynchronous Evaluators and Sliding-Window Alerting}
+
+Two more independent consumer groups read \code{traces.raw} alongside \code{writer}, each committing offsets manually after downstream writes succeed and dead-lettering poison messages after 3 failures.
+
+\code{workers/evals} (group \code{evals}, scaled from 2 to 6 pods by Kubernetes HPA at 60\% of its 50m CPU request, or $\approx$30m, matching the 6 topic partitions \cite{k8s_hpa}) inspects \code{SPAN\_KIND\_GENERATION} spans and runs five scorers on a \code{ThreadPoolExecutor(max\_workers=5)} so network calls never stall local checks. Every evaluator emits a 0.0 to 1.0 score where 1.0 is healthy (Table~\ref{tab:evals}).
+
+\begin{table*}[t]
+\centering
+\caption{Asynchronous Evaluators in \code{workers/evals} (Unified 0.0 to 1.0 Score Where 1.0 Is Healthy)}
+\label{tab:evals}
+\begin{tabularx}{\textwidth}{L{2.7cm} Y Y Y}
+\toprule
+Evaluator & Method & Score and Label & Operational and Privacy Rule \\
+\midrule
+\code{latency} & \code{end\_time - start\_time} & 1.0 (\code{ok}) below 5,000~ms; 0.0 (\code{slow}) at or above & In-memory math, zero I/O \\
+\code{empty\_completion} & Non-whitespace check on reply & 1.0 (\code{ok}) non-empty; 0.0 (\code{empty}) blank & Catches silent provider truncation \\
+\code{pii} & Email, US phone, SSN, and Luhn credit-card regexes & 1.0 (\code{none}) clean; 0.0 with matched type names & Logs matched types and counts only, never raw PII \\
+\code{toxicity} & Local \code{Detoxify('original')} BERT classifier \cite{detoxify} & \code{1.0 - toxicity\_prob}; \code{clean} ($\ge 0.5$) or \code{toxic} & Weights baked into image (\code{HF\_HUB\_OFFLINE=1}), zero external calls \\
+\code{llm\_judge} & \code{claude-haiku-5-5} JSON grading prompt \cite{llm_judge} & 0.0 to 1.0; \code{pass} ($\ge 0.5$) or \code{fail} & Optional API key and sample rate; counts errors without dead-lettering \\
+\bottomrule
+\end{tabularx}
+\end{table*}
+
+\code{services/alerter} (group \code{alerter}) tracks per-project metrics in memory across true sliding windows rather than fixed tumbling buckets, which can miss a spike split across a minute boundary. A \code{WindowTracker} appends timestamped span and trace records under a \code{sync.RWMutex}, evaluates active Postgres rules on each batch and on a 10-second ticker, and prunes entries older than 1 hour. Storing raw trace durations gives exact nearest-rank p95 latency. Both \code{error\_rate} and \code{p95\_latency\_ms} require at least 5 samples in the window so one failed cold-start call ($1/1 = 100\%$ errors) does not page an engineer, while \code{cost\_usd} omits the sample guard so a single runaway generation fires right away. When a threshold trips outside its cooldown, \code{alerter} writes the \code{alert\_events} audit row to Postgres first, then retries Slack or webhook delivery 3 times (100~ms, 200~ms, 400~ms backoff) with a \code{?from=<RFC3339>\&to=<RFC3339>} deep link into \code{/traces}.
+
+\subsection{Multi-Tenant Query Service, Completeness Check, and Dashboard}
+
+\code{query-svc} enforces tenant boundaries in one middleware (\code{requireProject}). API keys (\code{tw\_...}) resolve \code{project\_id} from SHA-256 hashes in Postgres and ignore any \code{X-Tracewell-Project} header. Browser sessions (\code{tws\_...}, stored in Redis for 7 days after \code{bcrypt} login rate-limited to 10 attempts/min per email) require \code{X-Tracewell-Project} and verify organization membership in Postgres, returning HTTP 404 instead of 403 on another tenant's project or trace ID so callers cannot probe whether an ID exists.
+
+Every ClickHouse read uses \code{FINAL} and microsecond timestamp parameters, with keyset pagination on \code{(start\_time, trace\_id)} instead of \code{OFFSET}. Two newer overview endpoints were shaped around our 2$\times$2 distributed schema: \code{GET /v1/evals/failures} runs three single-table queries (failed evals, span names, trace metadata) rather than a multi-table SQL join that would scatter poorly across shards, and \code{GET /v1/metrics/breakdown} aggregates spend, errors, and p95 latency by tag prefix (such as \code{customer:acme}). When \code{GET /v1/metrics} filters by model across \code{1m}, \code{5m}, \code{1h}, or \code{1d} buckets, it uses \code{trace\_id GLOBAL IN (SELECT trace\_id FROM tracewell.spans FINAL ...)} so ClickHouse evaluates the subquery before broadcasting to shards. Cacheable \code{200 OK} responses sit in Redis for 10 seconds under \code{qc:<project\_id>:<path>:<sha256(query)>} (\code{X-Cache: HIT} or \code{MISS}), failing open to ClickHouse if Redis is down, while alert routes and \code{/v1/integrity} bypass the cache.
+
+\code{GET /v1/integrity} queries \code{tracewell.ingest\_batches FINAL} across the newest 100 SDK instances. Because sequences start at 1, \code{max(batch\_seq) > count()} flags a gap immediately; ClickHouse transfers \code{groupArray(batch\_seq)} only for gapped instances so healthy checks transfer minimal data. In parallel (2-second timeout, failing open to \code{null}), \code{query-svc} asks Prometheus for per-group \code{kafka\_\allowbreak consumergroup\_\allowbreak lag} and computes unreplayed dead letters as \code{traces.dlq} topic offset minus the \code{dlq-replayer} group offset, which climbs on failure and drops back to 0 after replay.
+
+The Next.js 16 App Router dashboard (\code{web/}) keeps \code{tw\_session} in an \code{httpOnly} cookie and makes all API calls server-side. Its views cover \code{/overview} (time ranges \code{15m}, \code{1h}, \code{6h}, \code{24h}, \code{7d}, and \code{30d} floored to 10-second boundaries for cache hits, a ``Needs attention'' failed-eval feed, four SVG charts, evaluator cards, and a ``Spend by customer'' table), \code{/traces} and \code{/traces/[traceId]} (span waterfall, prompt/reply viewer, unified 0 to 1 eval badges), \code{/sessions}, \code{/alerts}, \code{/integrity}, \code{/settings/api-keys}, and an optional link to public read-only Grafana (\code{Viewer} role over Prometheus metrics, containing zero prompt text). On \code{/} and \code{/demo} (\code{WEB\_DEMO\_MODE=true}), the landing page checks \code{query-svc} readiness (1-second timeout) before showing the live dashboard button, then signs visitors into the shared guest account on the server. Guest restrictions apply only to that demo email (defaulting \code{/overview} to \code{30d} so pre-seeded traffic stays visible days later, blocking key/project/alert mutations in Server Actions, and blanking webhook URLs on the server), while an administrator signing in at \code{/login} gets full write access.
+
+\section{Evaluation and Results}
+
+\subsection{Synthetic Load, Tenant Isolation, and Fault Injection}
+
+\code{loadtest/k6.js} exercises \code{POST /v1/ingest} under two workloads. \code{fanout\_load} sends 300 req/s across 12 seeded tenants (\code{proj\_load\_61} through \code{proj\_load\_72}). We picked IDs \code{61} through \code{72} rather than \code{01} through \code{12} by running Kafka's murmur2 partitioner offline: \code{61} through \code{72} map to exact pairs across all 6 partitions (for example, \code{67} and \code{69} on partition 0; \code{61} and \code{72} on partition 4), whereas \code{01} through \code{12} leave a partition empty and an \code{evals} pod idle. \code{noisy\_neighbor} floods \code{proj\_demo} at 500 req/s against its 200 req/s limit while probing \code{proj\_dev} at 10 req/s. Table~\ref{tab:results} lists our verified measurements.
+
+\begin{table*}[t]
+\centering
+\caption{Verified Local Compose and CI Fault-Tolerance and Isolation Measurements}
+\label{tab:results}
+\begin{tabularx}{\textwidth}{L{4.2cm} L{2.8cm} Y}
+\toprule
+Check & Environment & Measured Result \\
+\midrule
+6-partition fan-out (\code{fanout\_load}, 20~s at 300 req/s) & Compose (1 broker, direct to ingest) & 5,976 requests, 0\% failed; all 6 partitions advanced (the 4 load-only partitions each stored 996 traces: 2 tenants $\times$ 498, plus 2 setup traces) \\
+Noisy-neighbor flood (\code{proj\_demo} at 500 req/s) & Compose (direct to ingest) & 3,156 accepted ($\approx$210 req/s against 200 req/s cap), 4,345 rejected with HTTP 429 \\
+Quiet-tenant probe (\code{proj\_dev} at 10 req/s during flood) & Compose (loopback) & p95 latency 2.76~ms against 100~ms threshold, 0\% failed (measures limiter isolation on loopback, not WAN latency) \\
+Redis stopped during ingestion & Compose & 20 of 20 requests accepted, \code{ingest\_rate\_limit\_errors\_total} rose by 20, \code{ingest} \code{/readyz} stayed 200 \\
+\code{writer-svc} killed with \code{kill -9} mid-stream & Compose (100 traces) & 100 of 100 rows in \code{traces FINAL}, 0 duplicates, \code{batch\_seq} 1 through 14 contiguous \\
+Duplicate batch re-ingestion & Compose & Raw \code{traces} count rose from 5 to 6; \code{traces FINAL} stayed at 5 \\
+Sequence gap injection and DLQ recovery & Compose (\code{dlq-replay}) & \code{inject-demo-gap} reported \code{[1,2,4,5]} and \code{dlqMessages = 1}; \code{replay} restored \code{[1,2,3,4,5]} and \code{dlqMessages = 0} \\
+Kubernetes manifests, Helm chart, and AWS teardown & CI and offline dry-run & \code{helm lint}, \code{kubeconform -strict} (21 resources), \code{eksctl --dry-run} (3 AZs, 3 \code{t3.large}), and mocked AWS leftover checks passed \\
+\bottomrule
+\end{tabularx}
+\end{table*}
+
+\subsection{Live Support Agent Workload on Claude Haiku 5.5}
+
+Synthetic k6 payloads measure ingestion throughput, so we also built a real LLM application to test tool-call tracing, cost attribution, and safety scoring. Fernpay (\code{examples/fernpay/}) is a corporate-card support chatbot backed by \code{claude-haiku-5-5} tool-use loops and instrumented with one \code{tracewell.wrap()} call, tagging traces with \code{customer:<company>}. We planted two realistic product bugs in Fernpay's tools and system prompt: \code{lookup\_cardholder} returns full Luhn-valid test card numbers and phone numbers that the agent reads back to teammates, and \code{lookup\_transaction} tells the agent to ``call again'' on pending hotel charges until status settles (capped at 14 steps).
+
+On December 13, 2026, we ran \code{fernpay-traffic} across 20 live multi-step conversations covering five scenarios (\code{happy}, \code{normal}, \code{pii\_leak}, \code{runaway\_loop}, and \code{abusive}). All 20 chats completed and ingested with zero errors. Normal questions (such as a declined Uber ride) finished in 3 Claude calls, taking 2 to 4.5 seconds and costing about \$0.0004. The pending-charge bug triggered 6 to 9 consecutive Claude calls per turn, stretching latency to 6.5 to 9 seconds and raising per-turn cost to \$0.0006 to \$0.0009, surfacing immediately in the session timeline, customer spend breakdown, and cost alert rule. The \code{pii} evaluator flagged solely the \code{pii\_leak} turns (recording card and phone match counts without storing the numbers), while \code{abusive} customer messages scored \code{clean} on toxicity because the worker evaluates the assistant's polite reply rather than penalizing user frustration.
+
+\subsection{Cluster Chaos and Autoscaling Suite}
+
+For multi-node validation on \code{kind} and AWS EKS, we automated a 6-beat driver (\code{docs/demo.sh}, plus a 60-second fast mode) and a chaos test (\code{deploy/scripts/chaos-demo.sh}). During a 25-second window sending 500 tagged traces at 20 req/s through Envoy, \code{chaos-demo.sh} deletes one Kafka broker pod at 3 seconds, one ClickHouse replica pod at 8 seconds, and the Redis pod at 13 seconds. The script passes only if \code{ingest-svc} accepts all 500 traces, \code{SELECT count() FROM tracewell.traces FINAL} equals 500, shard replicas show zero row drift after \code{SYSTEM SYNC REPLICA}, \code{ingest\_\allowbreak rate\_\allowbreak limit\_\allowbreak errors\_\allowbreak total} increments while Redis is gone, and every killed pod recovers. Because we tore down the EKS cluster after demo rehearsals to stop hourly charges and served ongoing public grader traffic from the Caddy HTTPS VM, Table~\ref{tab:results} reports our repeatable Compose and CI runs rather than unlogged EKS console numbers.
+
+\section{Challenges, Limitations, and Future Work}
+
+\subsection{Integration Bugs Caught Across Services}
+
+Integrating three programming languages and two stateful Kubernetes operators turned up five bugs that unit tests missed:
+\begin{enumerate}
+  \item When HPA scaled \code{evals} from 2 to 6 pods under load, cold pods downloaded $\approx$420~MB of PyTorch and Hugging Face \code{bert-base-uncased} weights before answering \code{/readyz}, leaving Kafka partitions skewed during the burst. At the same time, calling \code{consumer.list\_topics()} inside \code{/readyz} fought with \code{librdkafka}'s background polling lock and hung health probes, and 512~MiB pod limits caused startup OOM kills. Baking Detoxify weights into the Docker image with \code{HF\_HUB\_OFFLINE=1}, raising the memory limit to 1536~MiB, and switching \code{/readyz} to a 1-second TCP socket connect fixed scale-out.
+  \item Distributed ClickHouse rejected queries and miscounted replicas compared to single-node Compose. Model-filtered metrics failed on the 2$\times$2 cluster until we rewrote cross-table subqueries with \code{GLOBAL IN}. Later, \code{cluster-proof.sh} and \code{chaos-demo.sh} reported false shard counts because \code{clusterAllReplicas} assigns \code{\_shard\_num} sequentially from 1 to 4 across hosts rather than per shard; grouping by \code{getMacro('shard')} fixed replica-drift verification.
+  \item Our first 1.5-second retry window in \code{writer-svc} was shorter than a $\approx$3-second ClickHouse container restart, pushing 7 of 100 traces into \code{traces.dlq}. Widening retries to 2 seconds and 5 seconds ($\approx$7 seconds total) absorbed brief restarts before falling back to the DLQ.
+  \item Envoy's local rate limiter initially returned gRPC \code{RESOURCE\_\allowbreak EXHAUSTED} on gateway bursts. Because Envoy attached no \code{retry-after} trailer, \code{@tracewell/sdk} mistook gateway throttling for an oversized payload and split batches instead of backing off. Setting \code{rate\_\allowbreak limited\_\allowbreak as\_\allowbreak resource\_\allowbreak exhausted: false} mapped bursts to retryable \code{UNAVAILABLE}.
+  \item Our first pass at no-login grader access left alert rules editable and returned raw Slack webhook targets to the browser. We locked guest mutations in Next.js Server Actions, stripped webhook URLs on the server for the demo user, revoked public seed API keys on the VM, and drained stale \code{evals} and \code{alerter} Kafka offsets in \code{demo.sh} so cold clusters would not fire old alerts during live runs.
+\end{enumerate}
+
+\subsection{Limitations and Future Work}
+
+Several engineering gaps remain. First, batch-sequence completeness has two structural blind spots: \code{/v1/integrity} cannot see traces dropped inside an SDK before a \code{batch\_seq} is assigned (when the 10,000-trace memory queue fills or a process receives \code{SIGKILL}), and it cannot tell whether an SDK process crashed cleanly after batch $N$ or lost its final batch $N + 1$. Adding a lightweight session-close marker or heartbeat batch would bound that tail gap.
+
+Second, while the VM deployment serves full HTTPS via Caddy, the EKS manifests still expose plain HTTP on the two AWS NLBs, and Postgres and Redis run as single pods without replication. A Postgres outage fails closed with HTTP 503 for uncached API keys, and a Redis restart logs out active browser sessions (though \code{/demo} silently re-authenticates guests on the next click) and drops \code{query-svc} readiness briefly. Third, \code{alerter} holds sliding-window records and cooldowns in process memory, so an \code{alerter} restart clears active windows. Fourth, demo-mode write blocks live in Next.js Server Actions rather than \code{query-svc}, meaning a visitor who extracts their \code{tw\_session} cookie could still call gateway write endpoints directly, and \code{tracewell.wrap()} does not yet wrap \code{stream=True} responses.
+
+Future work starts with adding a server-enforced \code{guest} role in \code{query-svc}, persisting \code{alerter} window state to Redis or a compacted Kafka topic, and extending \code{tracewell.wrap()} to streaming generators. On the infrastructure side, committing automated \code{docs/eks-results.txt} benchmark logs from a sustained multi-AZ EKS chaos run, terminating TLS via ACM on the EKS load balancers, and moving Postgres and Redis to replicated deployments would bring the cluster target to production parity.
+
+\section{Conclusion}
+
+Tracewell decouples LLM tracing, safety scoring, and spend alerting over a replicated Kafka log so background checks stay out of the user's request path. Sharding ClickHouse \code{ReplacingMergeTree} tables by trace and SDK instance IDs and checking contiguous sequence receipts through \code{/v1/integrity} and \code{dlq-replay} allowed the platform to survive writer crashes, Redis outages, and noisy-tenant floods without silent drops or double-counted spend. Pairing synthetic fault injection with the live Fernpay Claude agent confirmed that the pipeline catches leaked card numbers and runaway tool loops within seconds while keeping application latency unchanged.
+
+\section*{Author Contributions}
+
+Lucas Nguyen wrote the Python and TypeScript SDKs (\code{sdk/}, including batch sequencing and retry logic), \code{ingest-svc}, \code{writer-svc}, \code{dlq-replay}, and ADR 003. Robbie Tambunting set up the Compose, \code{kind}, Helm, AWS EKS, and Caddy HTTPS VM deployments (\code{deploy/}), CI workflows, \code{loadtest/k6.js}, \code{chaos-demo.sh}, ADRs 001/002/004, \code{tracewell.wrap()}, the Fernpay reference app (\code{examples/fernpay/}), the public landing page, and overview failure/spend extensions. Rosnita Dey implemented the Python evaluation worker pool (\code{workers/evals/}, five evaluators and offline Detoxify image) and the Go sliding-window alerter (\code{services/alerter/}). Eugene Lacatis built the Envoy API gateway (\code{gateway/}), \code{query-svc} (\code{services/query/}, dual auth, tenant isolation, Redis caching, and \code{/v1/integrity}), the Next.js 16 dashboard (\code{web/}), and the interactive demo scripts (\code{docs/demo.sh} and \code{docs/showcase.html}).
+
+\begin{thebibliography}{13}
+\bibitem{dapper} B. H. Sigelman, L. A. Barroso, M. Burrows, P. Stephenson, M. Plakal, D. Beaver, S. Jaspan, and C. Shanbhag, ``Dapper, a Large-Scale Distributed Systems Tracing Infrastructure,'' Google Research, Tech. Rep. dapper-2010-1, Apr. 2010.
+\bibitem{otel} Cloud Native Computing Foundation, ``OpenTelemetry Specification,'' 2026. [Online]. Available: \url{https://opentelemetry.io/docs/specs/otel/}
+\bibitem{langfuse} Langfuse, ``Open Source LLM Engineering Platform Documentation,'' 2026. [Online]. Available: \url{https://langfuse.com/docs}
+\bibitem{langsmith} LangChain, ``LangSmith Observability Documentation,'' 2026. [Online]. Available: \url{https://docs.smith.langchain.com/}
+\bibitem{kafka} J. Kreps, N. Narkhede, and J. Rao, ``Kafka: A Distributed Messaging System for Log Processing,'' in \emph{Proc. 6th Int. Workshop Networking Meets Databases (NetDB)}, Athens, Greece, Jun. 2011, pp. 1--7.
+\bibitem{protobuf} Google, ``Protocol Buffers Language Guide (proto3),'' 2026. [Online]. Available: \url{https://protobuf.dev/}
+\bibitem{detoxify} L. Hanu and Unitary team, ``Detoxify: Toxic Comment Classification,'' GitHub repository, 2020. [Online]. Available: \url{https://github.com/unitaryai/detoxify}
+\bibitem{raft} D. Ongaro and J. Ousterhout, ``In Search of an Understandable Consensus Algorithm,'' in \emph{Proc. USENIX Annu. Tech. Conf. (USENIX ATC)}, Philadelphia, PA, USA, Jun. 2014, pp. 305--319.
+\bibitem{strimzi} Strimzi Authors, ``Strimzi Documentation (Apache Kafka on Kubernetes in KRaft Mode),'' 2026. [Online]. Available: \url{https://strimzi.io/documentation/}
+\bibitem{clickhouse} ClickHouse, Inc., ``ClickHouse Distributed and ReplacingMergeTree Table Engines,'' 2026. [Online]. Available: \url{https://clickhouse.com/docs/}
+\bibitem{k8s_hpa} Kubernetes Authors, ``Horizontal Pod Autoscaling,'' 2026. [Online]. Available: \url{https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale/}
+\bibitem{envoy} Envoy Proxy Authors, ``Envoy Proxy Documentation (HTTP/2, gRPC, and Local Rate Limiting),'' 2026. [Online]. Available: \url{https://www.envoyproxy.io/docs/}
+\bibitem{llm_judge} L. Zheng, W.-L. Chiang, Y. Sheng, S. Zhuang, Z. Wu, Y. Zhuang, Z. Lin, Z. Li, D. Li, E. P. Xing, H. Zhang, J. E. Gonzalez, and I. Stoica, ``Judging LLM-as-a-Judge with MT-Bench and Chatbot Arena,'' in \emph{Adv. Neural Inf. Process. Syst. (NeurIPS)}, vol. 36, Dec. 2023, pp. 46595--46623.
+\end{thebibliography}
+
+\end{document}
