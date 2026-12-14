@@ -9,6 +9,7 @@ import {
 } from "@/components/charts";
 import { AppShell } from "@/components/shell";
 import { ErrorState, ScoreBadge } from "@/components/states";
+import { isDemoGuest } from "@/lib/demo";
 import { formatCost, formatDuration, formatNumber, formatTime } from "@/lib/format";
 import {
   getEvalFailures,
@@ -27,35 +28,38 @@ function readableLabel(label: string): string {
   return label.split(",").map((part) => part.replaceAll("_", " ")).join(", ");
 }
 
-type RangeKey = "15m" | "1h" | "6h" | "24h";
+type RangeKey = "15m" | "1h" | "6h" | "24h" | "7d" | "30d";
 
-const RANGES: Record<RangeKey, { label: string; ms: number; bucket: "1m" | "5m" | "1h" }> = {
+const RANGES: Record<RangeKey, { label: string; ms: number; bucket: "1m" | "5m" | "1h" | "1d" }> = {
   "15m": { label: "15m", ms: 15 * 60_000, bucket: "1m" },
   "1h": { label: "1h", ms: 60 * 60_000, bucket: "1m" },
   "6h": { label: "6h", ms: 6 * 60 * 60_000, bucket: "5m" },
   "24h": { label: "24h", ms: 24 * 60 * 60_000, bucket: "1h" },
+  "7d": { label: "7d", ms: 7 * 24 * 60 * 60_000, bucket: "1h" },
+  "30d": { label: "30d", ms: 30 * 24 * 60 * 60_000, bucket: "1d" },
 };
 
-function parseRange(raw: string | string[] | undefined): RangeKey {
+function parseRange(raw: string | string[] | undefined, fallback: RangeKey): RangeKey {
   if (typeof raw === "string" && raw in RANGES) {
     return raw as RangeKey;
   }
-  return "1h";
+  return fallback;
 }
 
 function overviewHref(range: RangeKey, model?: string): string {
   const q = new URLSearchParams();
-  if (range !== "1h") q.set("range", range);
+  q.set("range", range);
   if (model) q.set("model", model);
   const qs = q.toString();
-  return qs ? `/overview?${qs}` : "/overview";
+  return `/overview?${qs}`;
 }
 
 export default async function OverviewPage({
   searchParams,
 }: PageProps<"/overview">): Promise<ReactNode> {
   const [auth, sp] = await Promise.all([requireAuth(), searchParams]);
-  const range = parseRange(sp.range);
+  // The public demo shows recorded traffic that may be days old, so its visitors start on a wide range.
+  const range = parseRange(sp.range, isDemoGuest(auth.me.user.email) ? "30d" : "1h");
   const selectedModel = typeof sp.model === "string" ? sp.model.trim() : "";
   const cfg = RANGES[range];
 
@@ -124,7 +128,7 @@ export default async function OverviewPage({
           </div>
 
           <form method="GET" action="/overview" className="filter-bar">
-            {range !== "1h" && <input type="hidden" name="range" value={range} />}
+            <input type="hidden" name="range" value={range} />
             <label htmlFor="overview-model" className="sr-only">
               Filter by model
             </label>

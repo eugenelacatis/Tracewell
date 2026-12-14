@@ -218,7 +218,7 @@ export function getSession(sessionId: string): Promise<SessionDetail> {
 export function getMetrics(params: {
   from: string;
   to: string;
-  bucket: "1m" | "5m" | "1h";
+  bucket: "1m" | "5m" | "1h" | "1d";
   model?: string;
 }): Promise<MetricsResponse> {
   const q = new URLSearchParams({

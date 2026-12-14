@@ -251,7 +251,7 @@ oldest first, max 500. `404 not_found` if no trace in this project has that `ses
 
 ### Metrics (project-scoped)
 
-`GET /v1/metrics`: params `from`, `to` (default: the last hour), `bucket` (`1m`, `5m`, `1h`; default
+`GET /v1/metrics`: params `from`, `to` (default: the last hour), `bucket` (`1m`, `5m`, `1h`, `1d`; default
 `1m`), optional `model` (filters to traces with a generation span on that model). Max 500 buckets,
 otherwise `400 invalid_argument`. Buckets with no traces are included as zeros so charts don't skip.
 
